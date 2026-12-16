@@ -7,8 +7,9 @@ import AVFoundation
 final class NowPlayingAnchor {
     static let shared = NowPlayingAnchor()
 
-    /// Activado por defecto solo si las pruebas del simulador demuestran que ayuda.
-    static var enabledByDefault = false
+    /// Opción "Controles completos con YouTube" de Ajustes.
+    static let defaultsKey = "lockScreenAnchor"
+    static var enabledByDefault: Bool { UserDefaults.standard.bool(forKey: defaultsKey) }
     var forceEnabled = false
     var isEnabled: Bool { forceEnabled || Self.enabledByDefault }
 
@@ -16,6 +17,13 @@ final class NowPlayingAnchor {
     private(set) var isActive = false
 
     private init() {}
+
+    /// Aplica la opción de Ajustes a lo que suena ahora.
+    func refresh() {
+        let router = AudioRouter.shared
+        let web = router.active == .browser || (router.active == .player && Player.shared.current?.kind == .youtube)
+        setActive(router.isPlaying && web)
+    }
 
     func setActive(_ on: Bool) {
         let want = on && isEnabled

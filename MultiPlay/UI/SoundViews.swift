@@ -425,6 +425,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("recentSearches") private var recentSearchesRaw = ""
     @State private var showEQ = false
+    @AppStorage(NowPlayingAnchor.defaultsKey) private var lockScreenAnchor = false
 
     var body: some View {
         NavigationStack {
@@ -440,6 +441,14 @@ struct SettingsView: View {
                                 .foregroundStyle(Theme.secondaryText)
                         }
                     }
+                }
+                Section {
+                    Toggle("Controles completos con YouTube", isOn: $lockScreenAnchor)
+                        .onChange(of: lockScreenAnchor) { _ in NowPlayingAnchor.shared.refresh() }
+                } header: {
+                    Text("Pantalla bloqueada")
+                } footer: {
+                    Text("Con canciones de YouTube, iOS puede mostrar solo reproducir y pausa. Si no ves Siguiente, Anterior o la barra para avanzar, activa esta opción: la app mantiene un sonido silencioso para quedarse con los controles.")
                 }
                 Section("YouTube") {
                     Toggle("Bloquear anuncios", isOn: Binding(get: { youtube.blockerEnabled },
