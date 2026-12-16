@@ -11,7 +11,7 @@ on:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -20,6 +20,20 @@ jobs:
 
       - name: Generar proyecto Xcode
         run: xcodegen
+
+      - name: Pruebas en el simulador
+        run: |
+          set -o pipefail
+          SIM_ID=$(xcrun simctl list devices available | grep -E '^\s+iPhone' | head -1 | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}')
+          echo "Simulador: $SIM_ID"
+          xcodebuild test \
+            -project MultiPlay.xcodeproj \
+            -scheme MultiPlay \
+            -destination "id=$SIM_ID" \
+            -derivedDataPath build-tests \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee test.log | grep -E "Test Case|error:|Executed|TEST (SUCCEEDED|FAILED)" || true
+          grep -q "TEST SUCCEEDED" test.log
 
       - name: Compilar (sin firma)
         run: |

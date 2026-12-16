@@ -16,12 +16,29 @@ schemes:
     build:
       targets:
         MultiPlay: all
+        MultiPlayTests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets: [MultiPlayTests]
     archive:
       config: Release
 
 targets:
+  # Pruebas automáticas (se ejecutan en el simulador de GitHub antes de crear el IPA).
+  MultiPlayTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MultiPlayTests
+    dependencies:
+      - target: MultiPlay
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.multiplay.tests
+        GENERATE_INFOPLIST_FILE: YES
+
   MultiPlay:
     type: application
     platform: iOS

@@ -453,7 +453,7 @@ final class YouTubeController: NSObject, ObservableObject {
 
     // MARK: - Estado que envía la página
 
-    fileprivate func receive(_ body: [String: Any]) {
+    func receive(_ body: [String: Any]) {
         let playing = !(body["paused"] as? Bool ?? true)
         let vid = body["vid"] as? String ?? ""
         let ended = body["ended"] as? Bool ?? false
