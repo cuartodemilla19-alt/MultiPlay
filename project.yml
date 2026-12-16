@@ -77,6 +77,8 @@ targets:
       path: MultiPlay/Info.plist
       properties:
         CFBundleDisplayName: Prisma
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIUserInterfaceStyle: Dark
