@@ -208,7 +208,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let sp = SpotifyController.shared
         guard sp.isConnected else {
             let hint = CPListItem(text: "Spotify no conectado",
-                                  detailText: "Abre MultiPlay en el iPhone y pulsa Conectar")
+                                  detailText: "Abre Prisma en el iPhone y pulsa Conectar")
             spotifyTemplate.updateSections([CPListSection(items: [hint])])
             return
         }

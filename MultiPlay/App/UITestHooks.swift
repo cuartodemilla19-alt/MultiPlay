@@ -23,11 +23,14 @@ enum UITestHooks {
     private static func start(_ scenario: String) {
         switch scenario {
         case "native", "nativeLike":
-            // Audio del propio proceso (como una canción del iPhone).
-            let url = toneFile()
-            let a = MediaItem(kind: .url, ref: url.absoluteString, title: "Prueba nativa", artist: "MultiPlay", duration: 60)
-            let b = MediaItem(kind: .url, ref: url.absoluteString + "#2", title: "Segunda", artist: "MultiPlay", duration: 60)
-            Player.shared.play([a, b], from: "Prueba")
+            // Audio del propio proceso: dos canciones importadas (como las copiadas al iPhone).
+            let dir = LibraryStore.musicDirectory
+            for name in ["Prueba nativa.wav", "Segunda nativa.wav"] {
+                let url = dir.appendingPathComponent(name)
+                if !FileManager.default.fileExists(atPath: url.path) { try? toneWAV(seconds: 60).write(to: url) }
+            }
+            LibraryStore.shared.reload()
+            playImportedWhenReady(attempts: 40)
         case "web", "webLike", "webAnchor":
             // Audio producido por WebKit (como YouTube): una página con un reproductor falso
             // que imita al de YouTube y suena con un tono.
@@ -36,8 +39,8 @@ enum UITestHooks {
             yt.webView.loadHTMLString(fakeYouTubePage,
                                       baseURL: URL(string: "https://m.youtube.com/watch?v=\(videoID)"))
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                let song = MediaItem(kind: .youtube, ref: videoID, title: "Prueba web", artist: "MultiPlay", duration: 60)
-                let other = MediaItem(kind: .youtube, ref: "kJQP7kiw5Fk", title: "Siguiente web", artist: "MultiPlay", duration: 60)
+                let song = MediaItem(kind: .youtube, ref: videoID, title: "Prueba web", artist: "Prisma", duration: 60)
+                let other = MediaItem(kind: .youtube, ref: "kJQP7kiw5Fk", title: "Siguiente web", artist: "Prisma", duration: 60)
                 Player.shared.play([song, other], from: "Prueba")
             }
         default:
@@ -45,13 +48,16 @@ enum UITestHooks {
         }
     }
 
-    /// Tono de 60 s en un WAV temporal.
-    private static func toneFile() -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("mp-tone.wav")
-        if !FileManager.default.fileExists(atPath: url.path) {
-            try? toneWAV(seconds: 60).write(to: url)
+    /// Espera a que la biblioteca lea los archivos y reproduce las canciones de prueba.
+    private static func playImportedWhenReady(attempts: Int) {
+        let items = LibraryStore.shared.tracks
+            .filter { $0.title.localizedCaseInsensitiveContains("nativa") }
+            .map(MediaItem.init(track:))
+        if items.count >= 2 || attempts <= 0 {
+            Player.shared.play(items, from: "Prueba")
+            return
         }
-        return url
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { playImportedWhenReady(attempts: attempts - 1) }
     }
 
     static func toneWAV(seconds: Int) -> Data {

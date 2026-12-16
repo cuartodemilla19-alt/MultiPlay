@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.3"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "2.4"
+    CURRENT_PROJECT_VERSION: "6"
 
 schemes:
   MultiPlay:
@@ -76,7 +76,7 @@ targets:
     info:
       path: MultiPlay/Info.plist
       properties:
-        CFBundleDisplayName: MultiPlay
+        CFBundleDisplayName: Prisma
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIUserInterfaceStyle: Dark
@@ -87,7 +87,7 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         # Acceso a la biblioteca de la app Música
-        NSAppleMusicUsageDescription: MultiPlay necesita acceso a tu biblioteca de Música para reproducir las canciones guardadas en el iPhone.
+        NSAppleMusicUsageDescription: Prisma necesita acceso a tu biblioteca de Música para reproducir las canciones guardadas en el iPhone.
         # Radios y enlaces de audio que solo existen en http://
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsForMedia: true

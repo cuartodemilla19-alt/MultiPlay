@@ -17,7 +17,7 @@ struct SpotifyView: View {
                         } label: {
                             Label("Conectar con Spotify", systemImage: "link")
                         }
-                        Text("Necesitas la app de Spotify instalada y con sesión iniciada. El audio se reproduce en Spotify y MultiPlay lo controla.")
+                        Text("Necesitas la app de Spotify instalada y con sesión iniciada. El audio se reproduce en Spotify y Prisma lo controla.")
                             .font(.footnote).foregroundStyle(.secondary)
                         if let err = spotify.lastError {
                             Text(err).font(.footnote).foregroundStyle(.red)

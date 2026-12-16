@@ -398,7 +398,7 @@ struct AccessCard: View {
             Text("Tu música del iPhone").font(.headline).foregroundStyle(.white)
             Text(undecided
                  ? "Permite el acceso para ver las canciones de la app Música."
-                 : "Activa el acceso en Ajustes → MultiPlay → Contenido multimedia y Apple Music.")
+                 : "Activa el acceso en Ajustes → Prisma → Contenido multimedia y Apple Music.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)

@@ -478,7 +478,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Privacidad")
                 } footer: {
-                    Text("Todo se guarda solo en este iPhone. MultiPlay no tiene cuentas ni envía tu historial a ningún servidor.")
+                    Text("Todo se guarda solo en este iPhone. Prisma no tiene cuentas ni envía tu historial a ningún servidor.")
                 }
                 Section("Acerca de") {
                     HStack {

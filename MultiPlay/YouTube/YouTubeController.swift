@@ -69,6 +69,7 @@ final class YouTubeController: NSObject, ObservableObject {
     /// Cuándo se le quitó el audio a la página por última vez (cambio a otra canción o fuente).
     private var silencedAt = Date.distantPast
     private var lastStraySilence = Date.distantPast
+    private var lastUnmute = Date.distantPast
 
     private var pageVideoID = ""
     private var pagePlaying = false
@@ -90,7 +91,13 @@ final class YouTubeController: NSObject, ObservableObject {
     if(p&&p.pauseVideo){p.pauseVideo();}var v=document.querySelector('video');if(v){v.pause();}})();
     """
     private static let releaseHold = """
-    (function(){window.__mpHold=false;var v=document.querySelector('video');if(v&&!v.__mpAd){v.muted=false;}})();
+    (function(){window.__mpHold=false;var v=document.querySelector('video');if(v&&!v.__mpAd){v.muted=false;v.__mpWasMuted=false;}\
+    var p=document.getElementById('movie_player');try{if(p&&p.isMuted&&p.isMuted()&&p.unMute){p.unMute();}}catch(e){}})();
+    """
+    /// Quita el silencio que dejó la precarga (en el vídeo y en el reproductor de YouTube).
+    private static let unmuteScript = """
+    (function(){var v=document.querySelector('video');if(v&&!v.__mpAd){v.muted=false;v.__mpWasMuted=false;if(v.volume===0){v.volume=1;}}\
+    var p=document.getElementById('movie_player');try{if(p&&p.isMuted&&p.isMuted()&&p.unMute){p.unMute();}}catch(e){}})();
     """
     private static let silenceScript = """
     (function(){window.__mpUserPause=Date.now();window.__mpWant=false;window.__mpHold=true;var p=document.getElementById('movie_player');\
@@ -220,6 +227,9 @@ final class YouTubeController: NSObject, ObservableObject {
         rateAppliedFor = nil
         awaitingStart = autoplay
         holdActive = !autoplay
+        // Lo que se cargue a partir de ahora en la página ya no nace "en espera" (la precarga de Buscar
+        // lo dejaba así y, si la página se recargaba, la canción volvía pausada y en silencio).
+        if autoplay && scriptsHold { installScripts(hold: false) }
         let start = max(0, Int(startAt))
         let method = autoplay ? "loadVideoById" : "cueVideoById"
         let release = autoplay ? Self.releaseHold : ""
@@ -537,6 +547,11 @@ final class YouTubeController: NSObject, ObservableObject {
                     awaitingStart = false
                     applyPerVideoSettings(want)
                     applyNowPlayingMetadata(item)
+                    if body["muted"] as? Bool == true, !userTouched,
+                       Date().timeIntervalSince(lastUnmute) > 1 {
+                        lastUnmute = Date()
+                        js(Self.unmuteScript)
+                    }
                 }
                 Player.shared.backendState(.youtube, id: item.id, playing: playing && !ad,
                                            buffering: awaitingStart || ad)

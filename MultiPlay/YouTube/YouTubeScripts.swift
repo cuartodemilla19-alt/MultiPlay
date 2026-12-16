@@ -283,7 +283,7 @@ enum YouTubeScripts {
         if (!ad) inAd = false;
 
         if (v && ad) {
-          if (!v.__mpAd) { v.__mpAd = true; v.__mpWasMuted = v.muted; v.__mpRate = v.playbackRate || 1; }
+          if (!v.__mpAd) { v.__mpAd = true; v.__mpWasMuted = v.muted && !window.__mpHold; v.__mpRate = v.playbackRate || 1; }
           v.muted = true;
           try { v.playbackRate = 16; } catch (e) {}
           if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) {

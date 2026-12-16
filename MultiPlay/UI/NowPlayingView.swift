@@ -117,7 +117,7 @@ struct NowPlayingView: View {
             Spacer()
             VStack(spacing: 3) {
                 Eyebrow(text: "Reproduciendo desde", color: .white.opacity(0.55))
-                Text(info?.context ?? "MultiPlay")
+                Text(info?.context ?? "Prisma")
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
             }
