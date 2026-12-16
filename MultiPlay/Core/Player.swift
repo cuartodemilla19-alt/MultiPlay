@@ -377,23 +377,21 @@ final class Player: ObservableObject {
             keepAliveInBackground()
         }
         radioTask?.cancel()
-        radioTask = Task { [weak self] in
+        radioTask = Task { @MainActor [weak self] in
             let items = await RadioMix.related(to: seed)
-            await MainActor.run {
-                guard let self, !Task.isCancelled else { return }
-                self.radioCache = (seed.id, items)
-                guard let play = playWhenReady else { return }
-                guard self.current?.id == seed.id else { return }
-                if items.isEmpty {
-                    if play {
-                        self.notice = nil
-                        self.isBuffering = false
-                        self.pause()
-                    }
-                    return
+            guard let self, !Task.isCancelled else { return }
+            self.radioCache = (seed.id, items)
+            guard let play = playWhenReady else { return }
+            guard self.current?.id == seed.id else { return }
+            if items.isEmpty {
+                if play {
+                    self.notice = nil
+                    self.isBuffering = false
+                    self.pause()
                 }
-                self.appendRadio(items, play: play)
+                return
             }
+            self.appendRadio(items, play: play)
         }
     }
 
@@ -484,13 +482,11 @@ final class Player: ObservableObject {
         guard artworkFor != item.id else { return }
         artworkFor = item.id
         artwork = nil
-        Task { [weak self] in
+        Task { @MainActor [weak self] in
             let image = await ArtworkLoader.image(for: item)
-            await MainActor.run {
-                guard let self, self.artworkFor == item.id else { return }
-                self.artwork = image
-                self.publishNowPlaying()
-            }
+            guard let self, self.artworkFor == item.id else { return }
+            self.artwork = image
+            self.publishNowPlaying()
         }
     }
 

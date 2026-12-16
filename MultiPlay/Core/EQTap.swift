@@ -280,13 +280,14 @@ enum EQTap {
             prepare: tapPrepare,
             unprepare: tapUnprepare,
             process: tapProcess)
-        var tap: MTAudioProcessingTap?
+        var tapOut: Unmanaged<MTAudioProcessingTap>?
         let status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
-                                                kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
-        guard status == noErr, let tap else {
+                                                kMTAudioProcessingTapCreationFlag_PostEffects, &tapOut)
+        guard status == noErr, let tapOut else {
             Unmanaged<TapContext>.fromOpaque(info).release()
             return nil
         }
+        let tap = tapOut.takeRetainedValue()
         let params = AVMutableAudioMixInputParameters(track: track)
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()

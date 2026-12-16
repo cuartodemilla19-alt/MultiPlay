@@ -62,12 +62,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         refreshRadio()
         refreshSpotify()
 
-        Task { [weak self] in
+        Task { @MainActor [weak self] in
             let radios = (try? await RadioBrowser.popular()) ?? []
-            await MainActor.run {
-                self?.popularRadios = radios
-                self?.refreshRadio()
-            }
+            guard let self else { return }
+            self.popularRadios = radios
+            self.refreshRadio()
         }
     }
 
