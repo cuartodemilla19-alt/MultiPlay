@@ -1,6 +1,16 @@
 import Foundation
 import MediaPlayer
 
+/// Álbum o artista de la biblioteca local.
+struct MediaGroup: Identifiable, Hashable {
+    enum Kind: Hashable { case album, artist }
+    let kind: Kind
+    let title: String
+    let subtitle: String
+    let tracks: [Track]
+    var id: String { (kind == .album ? "album:" : "artist:") + title }
+}
+
 /// Dos fuentes locales:
 /// - Música del iPhone: la biblioteca de la app Música (sincronizada, comprada o de Apple Music).
 /// - Importadas: archivos copiados a la app con "+" (Archivos, iCloud Drive, USB) o desde el Finder/iTunes.
@@ -11,6 +21,8 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var deviceTracks: [Track] = []  // app Música
     @Published private(set) var isLoading = false
     @Published private(set) var deviceAccess: MPMediaLibraryAuthorizationStatus = MPMediaLibrary.authorizationStatus()
+    @Published private(set) var albums: [MediaGroup] = []
+    @Published private(set) var artists: [MediaGroup] = []
 
     var allTracks: [Track] { deviceTracks + tracks }
 
@@ -54,6 +66,7 @@ final class LibraryStore: ObservableObject {
         deviceAccess = MPMediaLibrary.authorizationStatus()
         guard deviceAccess == .authorized else {
             deviceTracks = []
+            rebuildGroups()
             return
         }
         MPMediaLibrary.default().beginGeneratingLibraryChangeNotifications()
@@ -66,6 +79,7 @@ final class LibraryStore: ObservableObject {
             DispatchQueue.main.async {
                 self.itemsByID = map
                 self.deviceTracks = list
+                self.rebuildGroups()
             }
         }
     }
@@ -94,6 +108,7 @@ final class LibraryStore: ObservableObject {
             await MainActor.run {
                 self.tracks = loaded
                 self.isLoading = false
+                self.rebuildGroups()
             }
         }
     }
@@ -116,6 +131,38 @@ final class LibraryStore: ObservableObject {
         guard track.isImported, let url = track.playableURL else { return }
         try? FileManager.default.removeItem(at: url)
         tracks.removeAll { $0 == track }
+        rebuildGroups()
+    }
+
+    // MARK: - Álbumes y artistas
+
+    private func rebuildGroups() {
+        let all = allTracks
+        let byName: (MediaGroup, MediaGroup) -> Bool = {
+            $0.title.localizedStandardCompare($1.title) == .orderedAscending
+        }
+
+        albums = Dictionary(grouping: all.filter { !$0.album.isEmpty }, by: { $0.album })
+            .map { name, list -> MediaGroup in
+                let sorted = list.sorted {
+                    $0.trackNumber != $1.trackNumber
+                        ? $0.trackNumber < $1.trackNumber
+                        : $0.title.localizedStandardCompare($1.title) == .orderedAscending
+                }
+                let artistNames = Set(list.map { $0.artist })
+                let artist = artistNames.count == 1 ? (list.first?.artist ?? "") : "Varios artistas"
+                return MediaGroup(kind: .album, title: name, subtitle: artist, tracks: sorted)
+            }
+            .sorted(by: byName)
+
+        artists = Dictionary(grouping: all, by: { $0.artist })
+            .map { name, list -> MediaGroup in
+                let sorted = list.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+                return MediaGroup(kind: .artist, title: name,
+                                  subtitle: list.count == 1 ? "1 canción" : "\(list.count) canciones",
+                                  tracks: sorted)
+            }
+            .sorted(by: byName)
     }
 
     private static func isAudio(_ name: String) -> Bool {

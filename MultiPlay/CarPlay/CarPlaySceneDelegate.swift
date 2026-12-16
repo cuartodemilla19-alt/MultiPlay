@@ -34,7 +34,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             .store(in: &cancellables)
 
         let yt = YouTubeController.shared
-        Publishers.Merge3(yt.$favorites.map { _ in () },
+        Publishers.Merge5(yt.$favorites.map { _ in () },
+                          yt.$liked.map { _ in () },
+                          yt.$recent.map { _ in () },
                           yt.$title.removeDuplicates().map { _ in () },
                           yt.$isPlaying.removeDuplicates().map { _ in () })
             .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
@@ -105,7 +107,24 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             item("Anterior", nil, "backward.end.fill") { yt.previous() }
         ]
 
-        let favs = yt.favorites.prefix(CPListTemplate.maximumItemCount).map { fav in
+        let limit = CPListTemplate.maximumItemCount
+        func songItems(_ songs: [YouTubeSong], from source: String) -> [CPListItem] {
+            songs.prefix(limit).enumerated().map { (i, song) -> CPListItem in
+                let row = CPListItem(text: song.title, detailText: song.artist,
+                                     image: UIImage(systemName: "music.note"))
+                row.isPlaying = (yt.current?.id == song.id)
+                row.handler = { [weak self] _, done in
+                    yt.play(songs, startAt: i, from: source)
+                    self?.showNowPlaying()
+                    done()
+                }
+                return row
+            }
+        }
+
+        let liked = songItems(yt.liked, from: "Canciones que te gustan")
+        let recent = songItems(yt.recent, from: "Escuchado recientemente")
+        let favs = yt.favorites.prefix(limit).map { fav in
             item(fav.title, nil, "star.fill") { [weak self] in
                 yt.load(urlString: fav.url, autoplay: true)
                 self?.showNowPlaying()
@@ -113,12 +132,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         }
 
         var sections = [CPListSection(items: controls, header: "Controles", sectionIndexTitle: nil)]
-        if favs.isEmpty {
-            let hint = CPListItem(text: "Sin favoritos", detailText: "Guárdalos con ★ en la pestaña YouTube del iPhone")
-            sections.append(CPListSection(items: [hint], header: "Favoritos", sectionIndexTitle: nil))
-        } else {
-            sections.append(CPListSection(items: Array(favs), header: "Favoritos", sectionIndexTitle: nil))
+        if liked.isEmpty && recent.isEmpty && favs.isEmpty {
+            let hint = CPListItem(text: "Sin canciones",
+                                  detailText: "Busca canciones en el iPhone y márcalas con Me gusta")
+            sections.append(CPListSection(items: [hint]))
         }
+        if !liked.isEmpty { sections.append(CPListSection(items: liked, header: "Me gusta", sectionIndexTitle: nil)) }
+        if !recent.isEmpty { sections.append(CPListSection(items: recent, header: "Recientes", sectionIndexTitle: nil)) }
+        if !favs.isEmpty { sections.append(CPListSection(items: Array(favs), header: "Favoritos del navegador", sectionIndexTitle: nil)) }
         youtubeTemplate.updateSections(sections)
     }
 

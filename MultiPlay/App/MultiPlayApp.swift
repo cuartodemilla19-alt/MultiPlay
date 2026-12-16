@@ -7,6 +7,7 @@ struct MultiPlayApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .environmentObject(AppState.shared)
                 .environmentObject(AudioRouter.shared)
                 .environmentObject(LibraryStore.shared)
                 .environmentObject(LocalPlayer.shared)
@@ -22,6 +23,7 @@ struct MultiPlayApp: App {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        Appearance.configure()
         AudioRouter.shared.configure()
         LibraryStore.shared.reload()
         // Crea el WebView de YouTube desde el arranque para que CarPlay pueda

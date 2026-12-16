@@ -228,6 +228,37 @@ enum YouTubeScripts {
         if (v && v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
       }
 
+      // Aviso de cookies (UE): se rechazan automáticamente, como hace Brave.
+      var consentTries = 0;
+      function handleConsent() {
+        if (consentTries > 60) return;
+        consentTries++;
+        var buttons = document.querySelectorAll('button, [role="button"]');
+        for (var i = 0; i < buttons.length; i++) {
+          var b = buttons[i];
+          var label = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).toLowerCase();
+          var rejectAll = /(rechazar todo|reject all|tout refuser|alle ablehnen|rifiuta tutto|rejeitar tudo|recusar tudo|alles afwijzen)/.test(label);
+          var rejectCookies = label.indexOf('cookies') !== -1 && /(rechazar|reject|refuser|ablehnen|rifiuta|rejeitar|recusar)/.test(label);
+          if ((rejectAll || rejectCookies) && b.offsetParent !== null) {
+            b.click();
+            consentTries = 1000;
+            return;
+          }
+        }
+      }
+
+      function playerVideoId() {
+        var p = document.getElementById('movie_player');
+        try { if (p && p.getVideoData) { var d = p.getVideoData(); if (d && d.video_id) return d.video_id; } } catch (e) {}
+        return '';
+      }
+
+      function playerError() {
+        var e = document.querySelector('.ytp-error-content-wrap-reason, .ytp-error-content-wrap, ytm-player-error-message-renderer');
+        if (!e || e.offsetParent === null) return '';
+        return (e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+      }
+
       var lastAd = false;
       function tick() {
         try { lastAd = handleAds(); } catch (e) {}
@@ -247,6 +278,9 @@ enum YouTubeScripts {
           currentTime: v ? (v.currentTime || 0) : 0,
           duration: v && isFinite(v.duration) ? v.duration : 0,
           paused: v ? v.paused : true,
+          ended: v ? !!v.ended : false,
+          vid: playerVideoId(),
+          error: playerError(),
           ad: lastAd,
           blocked: (s.pruned || 0) + (s.skipped || 0)
         });
@@ -254,8 +288,11 @@ enum YouTubeScripts {
 
       setInterval(tick, 250);
       setInterval(report, 500);
+      setInterval(handleConsent, 1000);
+      handleConsent();
       document.addEventListener('play', function () { tick(); report(); }, true);
       document.addEventListener('pause', report, true);
+      document.addEventListener('ended', function () { tick(); report(); }, true);
     })();
     """#
 }

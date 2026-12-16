@@ -25,9 +25,11 @@ struct YouTubeView: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                         .padding()
                     } else if yt.isLoading && yt.title.isEmpty {
-                        ProgressView()
+                        ProgressView().tint(.white)
                     }
                 }
+                .background(Color.black.ignoresSafeArea())
+                .withMiniPlayer()
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .navigationBarLeading) {

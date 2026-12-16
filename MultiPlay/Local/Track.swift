@@ -13,6 +13,7 @@ struct Track: Identifiable, Hashable {
     var artist: String
     var album: String
     var duration: Double
+    var trackNumber: Int
     /// Solo para canciones de la app Música: nil si está protegida (Apple Music) o en la nube.
     var assetURL: URL?
 
@@ -53,6 +54,7 @@ struct Track: Identifiable, Hashable {
         artist = item.artist ?? "Artista desconocido"
         album = item.albumTitle ?? ""
         duration = item.playbackDuration
+        trackNumber = item.albumTrackNumber
         assetURL = item.assetURL
     }
 
@@ -62,6 +64,7 @@ struct Track: Identifiable, Hashable {
         artist = "Artista desconocido"
         album = ""
         duration = 0
+        trackNumber = 0
         assetURL = nil
     }
 

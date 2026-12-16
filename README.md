@@ -82,6 +82,15 @@ Sin el SDK la app compila igual, y la pestaña Spotify muestra estas instruccion
 
 **Limitación:** el audio de Spotify solo lo reproduce la app oficial de Spotify. MultiPlay hace de control remoto. Spotify tiene su propia app de CarPlay, que suele ser la forma más cómoda de usarlo en el coche.
 
+## YouTube: búsqueda y reproducción nativas
+
+- **Buscar** consulta la API interna de YouTube Music (`YouTubeSearch.swift`, filtro «Canciones»), sin abrir el navegador. Si falla, busca vídeos en YouTube normal.
+- Al elegir una canción, el WebView de m.youtube.com, oculto detrás de la interfaz, hace de reproductor. La primera canción carga `watch?v=ID` y las siguientes cambian con `movie_player.loadVideoById`, sin recargar la página: es más rápido y aguanta mejor la pantalla bloqueada.
+- La cola, el modo aleatorio y la repetición son de la app. **Me gusta** y **Escuchado recientemente** se guardan en el iPhone y aparecen en Inicio, en Tu biblioteca y en CarPlay.
+- Si YouTube no consigue reproducir algo (vídeo no disponible, sin conexión…), «Ahora suena» lo explica en lugar de quedarse en blanco y, si es posible, pasa a la siguiente.
+- El aviso de cookies de la UE se rechaza automáticamente, como hace Brave.
+- La pestaña **YouTube** sigue siendo el navegador completo, para tu cuenta, tus listas, etc.
+
 ## YouTube: bloqueo de anuncios
 
 Archivos en `MultiPlay/YouTube/`:
@@ -110,12 +119,12 @@ Si cambias las reglas, sube la versión en `AdBlockRules.identifier` (`-v2`, `-v
 MultiPlay/
 ├── project.yml                  ← configuración del proyecto (XcodeGen)
 └── MultiPlay/
-    ├── App/          MultiPlayApp.swift, AudioRouter.swift (fuente activa, comandos remotos, Now Playing)
-    ├── Local/        Track, LibraryStore (importar/escanear), LocalPlayer (AVPlayer + cola)
-    ├── YouTube/      YouTubeController (WKWebView), AdBlockRules, YouTubeScripts
+    ├── App/          MultiPlayApp, AppState (pestañas), AudioRouter (fuente activa, aleatorio/repetir, comandos remotos)
+    ├── Local/        Track, LibraryStore (canciones, álbumes, artistas), LocalPlayer (AVPlayer + cola)
+    ├── YouTube/      YouTubeController (reproductor + navegador), YouTubeSearch, AdBlockRules, YouTubeScripts
     ├── Spotify/      SpotifyController (App Remote, opcional con #if canImport)
     ├── CarPlay/      CarPlaySceneDelegate (pestañas + Ahora suena)
-    └── UI/           RootView + mini reproductor, LibraryView, YouTubeView, SpotifyView
+    └── UI/           Inicio, Buscar, Tu biblioteca, colecciones, Ahora suena, mini reproductor, navegador YouTube
 ```
 
 ## Ideas para seguir

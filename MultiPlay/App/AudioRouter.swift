@@ -6,14 +6,29 @@ enum AudioSource: String {
     case local, youtube, spotify
 }
 
+enum RepeatMode: String {
+    case off, all, one
+}
+
 /// Decide qué fuente está activa, pausa las demás y recibe los comandos
 /// remotos (pantalla de bloqueo, auriculares, volante y botones de CarPlay).
 final class AudioRouter: ObservableObject {
     static let shared = AudioRouter()
 
     @Published private(set) var active: AudioSource = .local
+    /// Orden aleatorio y repetición (afectan a la biblioteca y a la cola de YouTube).
+    @Published var shuffle = false
+    @Published var repeatMode: RepeatMode = .off
 
     private init() {}
+
+    func cycleRepeat() {
+        switch repeatMode {
+        case .off: repeatMode = .all
+        case .all: repeatMode = .one
+        case .one: repeatMode = .off
+        }
+    }
 
     func configure() {
         let session = AVAudioSession.sharedInstance()

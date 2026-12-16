@@ -4,8 +4,7 @@ struct SpotifyView: View {
     @EnvironmentObject private var spotify: SpotifyController
 
     var body: some View {
-        NavigationStack {
-            List {
+        List {
                 if !SpotifyController.isSDKAvailable {
                     Section("Configuración pendiente") {
                         Text("Añade el Spotify iOS SDK (SpotifyiOS) al proyecto y escribe tu Client ID en SpotifyController.swift. Consulta el README.")
@@ -66,9 +65,10 @@ struct SpotifyView: View {
             }
             .refreshable { spotify.refreshRecommended() }
             .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .background(Theme.background.ignoresSafeArea())
             .tint(Theme.color(for: .spotify))
             .navigationTitle("Spotify")
-        }
+            .navigationBarTitleDisplayMode(.inline)
+            .withMiniPlayer()
     }
 }

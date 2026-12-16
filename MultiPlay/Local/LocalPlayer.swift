@@ -14,8 +14,15 @@ final class LocalPlayer: ObservableObject {
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var artwork: UIImage?
+    /// De dónde viene la cola ("Tu biblioteca", nombre del álbum…).
+    @Published private(set) var queueTitle = ""
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
+
+    var upNext: [Track] {
+        guard index + 1 < queue.count else { return [] }
+        return Array(queue[(index + 1)...])
+    }
 
     private let player = AVPlayer()
     private lazy var systemPlayer: MPMusicPlayerController = {
@@ -39,9 +46,17 @@ final class LocalPlayer: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
     }
 
-    func play(queue: [Track], startAt i: Int) {
+    func play(queue: [Track], startAt i: Int, from source: String = "Tu biblioteca") {
         guard queue.indices.contains(i) else { return }
         self.queue = queue
+        queueTitle = source
+        index = i
+        load()
+        resume()
+    }
+
+    func jump(to i: Int) {
+        guard queue.indices.contains(i) else { return }
         index = i
         load()
         resume()
@@ -68,16 +83,33 @@ final class LocalPlayer: ObservableObject {
         updateNowPlaying()
     }
 
-    func next() {
+    func next() { advance(auto: false) }
+
+    /// Siguiente canción teniendo en cuenta aleatorio y repetición.
+    /// `auto` = la canción terminó sola (la repetición de una canción solo aplica entonces).
+    private func advance(auto: Bool) {
         guard !queue.isEmpty else { return }
-        if index + 1 < queue.count {
-            index += 1
+        let router = AudioRouter.shared
+        if auto && router.repeatMode == .one {
             load()
             resume()
+            return
+        }
+        if router.shuffle && queue.count > 1 {
+            var n = Int.random(in: 0..<queue.count)
+            if n == index { n = (n + 1) % queue.count }
+            index = n
+        } else if index + 1 < queue.count {
+            index += 1
+        } else if router.repeatMode == .all {
+            index = 0
         } else {
             pause()
             seek(to: 0)
+            return
         }
+        load()
+        resume()
     }
 
     func previous() {
@@ -142,7 +174,7 @@ final class LocalPlayer: ObservableObject {
 
     @objc private func itemDidFinish(_ note: Notification) {
         guard (note.object as? AVPlayerItem) === player.currentItem else { return }
-        DispatchQueue.main.async { self.next() }
+        DispatchQueue.main.async { self.advance(auto: true) }
     }
 
     @objc private func systemStateChanged() {
@@ -151,10 +183,10 @@ final class LocalPlayer: ObservableObject {
             guard self.usingSystem, Date().timeIntervalSince(self.systemStartedAt) > 2 else { return }
             switch self.systemPlayer.playbackState {
             case .stopped:
-                if self.isPlaying { self.next() }
+                if self.isPlaying { self.advance(auto: true) }
             case .paused:
                 if self.isPlaying && self.systemPlayer.nowPlayingItem == nil {
-                    self.next()   // terminó la canción
+                    self.advance(auto: true)   // terminó la canción
                 } else {
                     self.isPlaying = false
                     self.updateNowPlaying()
