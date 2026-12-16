@@ -22,6 +22,7 @@ final class YouTubeController: NSObject, ObservableObject {
 
     let webView: WKWebView
     private let contentController: WKUserContentController
+    private var ruleList: WKContentRuleList?
 
     @Published private(set) var title = ""
     @Published private(set) var artist = ""
@@ -31,24 +32,30 @@ final class YouTubeController: NSObject, ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published private(set) var adShowing = false
     @Published private(set) var canGoBack = false
+    @Published private(set) var isLoading = false
+    @Published private(set) var loadError: String?
     @Published private(set) var blockerActive = false
+    @Published private(set) var blockerEnabled: Bool
+    @Published private(set) var aggressiveMode: Bool
     @Published private(set) var favorites: [YouTubeFavorite] = []
 
     private var artworkURL: String?
     private var lastPublish = Date.distantPast
     private var pendingAutoplay = false
-    private var backObservation: NSKeyValueObservation?
+    private var observations: [NSKeyValueObservation] = []
 
     private override init() {
-        let ucc = WKUserContentController()
-        ucc.addUserScript(WKUserScript(source: YouTubeScripts.documentStart, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        ucc.addUserScript(WKUserScript(source: YouTubeScripts.documentEnd, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        blockerEnabled = UserDefaults.standard.object(forKey: "ytBlocker") as? Bool ?? true
+        aggressiveMode = UserDefaults.standard.bool(forKey: "ytAggressive")
 
+        let ucc = WKUserContentController()
         let config = WKWebViewConfiguration()
         config.userContentController = ucc
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        // Identificarse como Safari: YouTube sirve páginas rotas a navegadores que no reconoce.
+        config.applicationNameForUserAgent = "Version/18.5 Mobile/15E148 Safari/604.1"
 
         contentController = ucc
         webView = WKWebView(frame: .zero, configuration: config)
@@ -57,10 +64,16 @@ final class YouTubeController: NSObject, ObservableObject {
 
         ucc.add(WeakScriptHandler(self), name: "mp")
         webView.navigationDelegate = self
-        backObservation = webView.observe(\.canGoBack, options: [.new]) { [weak self] wv, _ in
-            DispatchQueue.main.async { self?.canGoBack = wv.canGoBack }
-        }
+        observations = [
+            webView.observe(\.canGoBack, options: [.new]) { [weak self] wv, _ in
+                DispatchQueue.main.async { self?.canGoBack = wv.canGoBack }
+            },
+            webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
+                DispatchQueue.main.async { self?.isLoading = wv.isLoading }
+            }
+        ]
         loadFavorites()
+        installScripts()
 
         // Compila el bloqueador antes de cargar la primera página.
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: AdBlockRules.identifier,
@@ -68,14 +81,51 @@ final class YouTubeController: NSObject, ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let list {
-                    self.contentController.add(list)
-                    self.blockerActive = true
+                    self.ruleList = list
                 } else {
                     print("Error compilando el bloqueador:", error ?? "desconocido")
                 }
+                self.applyRuleList()
                 self.load(.youtube)
             }
         }
+    }
+
+    // MARK: - Ajustes del bloqueador
+
+    func setBlocker(_ on: Bool) {
+        blockerEnabled = on
+        UserDefaults.standard.set(on, forKey: "ytBlocker")
+        applyRuleList()
+        installScripts()
+        webView.reload()
+    }
+
+    func setAggressive(_ on: Bool) {
+        aggressiveMode = on
+        UserDefaults.standard.set(on, forKey: "ytAggressive")
+        installScripts()
+        webView.reload()
+    }
+
+    private func applyRuleList() {
+        contentController.removeAllContentRuleLists()
+        if blockerEnabled, let ruleList { contentController.add(ruleList) }
+        blockerActive = blockerEnabled && ruleList != nil
+    }
+
+    private func installScripts() {
+        contentController.removeAllUserScripts()
+        contentController.addUserScript(WKUserScript(source: YouTubeScripts.flag(blocking: blockerEnabled),
+                                                     injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        contentController.addUserScript(WKUserScript(source: YouTubeScripts.core,
+                                                     injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if blockerEnabled && aggressiveMode {
+            contentController.addUserScript(WKUserScript(source: YouTubeScripts.aggressivePrune,
+                                                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        contentController.addUserScript(WKUserScript(source: YouTubeScripts.documentEnd,
+                                                     injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     }
 
     // MARK: - Navegación
@@ -86,11 +136,16 @@ final class YouTubeController: NSObject, ObservableObject {
         guard let url = URL(string: urlString) else { return }
         pendingAutoplay = autoplay
         if autoplay { AudioRouter.shared.activate(.youtube) }
+        loadError = nil
         webView.load(URLRequest(url: url))
     }
 
     func goBack() { webView.goBack() }
-    func reload() { webView.reload() }
+
+    func reload() {
+        loadError = nil
+        if webView.url == nil { load(.youtube) } else { webView.reload() }
+    }
 
     // MARK: - Controles
 
@@ -176,14 +231,39 @@ final class YouTubeController: NSObject, ObservableObject {
             }
         }.resume()
     }
+
+    fileprivate func handleNavigationError(_ error: Error) {
+        let ns = error as NSError
+        // Cancelaciones normales, enlaces a la app de YouTube / App Store, etc.
+        if ns.domain == NSURLErrorDomain && [NSURLErrorCancelled, NSURLErrorUnsupportedURL].contains(ns.code) { return }
+        if ns.domain == "WebKitErrorDomain" && [101, 102, 204].contains(ns.code) { return }
+        loadError = ns.localizedDescription
+    }
 }
 
 extension YouTubeController: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        loadError = nil
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loadError = nil
         guard pendingAutoplay else { return }
         pendingAutoplay = false
         // Da tiempo al reproductor de YouTube a inicializarse.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.play() }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        handleNavigationError(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleNavigationError(error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
     }
 }
 

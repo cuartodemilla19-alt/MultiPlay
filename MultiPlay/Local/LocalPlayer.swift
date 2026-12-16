@@ -1,7 +1,10 @@
 import AVFoundation
+import MediaPlayer
 import UIKit
 
-/// Reproductor de archivos locales con cola.
+/// Reproductor de música local con cola.
+/// - Archivos importados y canciones sin DRM de la app Música → AVPlayer.
+/// - Canciones protegidas de Apple Music / en la nube → reproductor del sistema (applicationQueuePlayer).
 final class LocalPlayer: ObservableObject {
     static let shared = LocalPlayer()
 
@@ -15,19 +18,25 @@ final class LocalPlayer: ObservableObject {
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
 
     private let player = AVPlayer()
-    private var timeObserver: Any?
+    private lazy var systemPlayer: MPMusicPlayerController = {
+        let p = MPMusicPlayerController.applicationQueuePlayer
+        p.beginGeneratingPlaybackNotifications()
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(systemStateChanged),
+                                               name: .MPMusicPlayerControllerPlaybackStateDidChange,
+                                               object: p)
+        return p
+    }()
+    private var usingSystem = false
+    private var systemStartedAt = Date.distantPast
+    private var timer: Timer?
 
     private init() {
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
-                                                      queue: .main) { [weak self] time in
-            guard let self else { return }
-            self.elapsed = time.seconds.isFinite ? time.seconds : 0
-            if let d = self.player.currentItem?.duration.seconds, d.isFinite { self.duration = d }
-        }
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(itemDidFinish(_:)),
                                                name: .AVPlayerItemDidPlayToEndTime,
                                                object: nil)
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
     }
 
     func play(queue: [Track], startAt i: Int) {
@@ -41,14 +50,20 @@ final class LocalPlayer: ObservableObject {
     func resume() {
         guard current != nil else { return }
         AudioRouter.shared.activate(.local)
-        try? AVAudioSession.sharedInstance().setActive(true)
-        player.play()
+        if usingSystem {
+            systemStartedAt = Date()
+            systemPlayer.play()
+        } else {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            player.play()
+        }
         isPlaying = true
         updateNowPlaying()
     }
 
     func pause() {
         player.pause()
+        if usingSystem { systemPlayer.pause() }
         isPlaying = false
         updateNowPlaying()
     }
@@ -73,17 +88,36 @@ final class LocalPlayer: ObservableObject {
     }
 
     func seek(to seconds: Double) {
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        if usingSystem {
+            systemPlayer.currentPlaybackTime = seconds
+        } else {
+            player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
+        }
         elapsed = seconds
         updateNowPlaying()
     }
 
     private func load() {
         guard let track = current else { return }
-        player.replaceCurrentItem(with: AVPlayerItem(url: track.url))
         elapsed = 0
         duration = track.duration
         artwork = nil
+
+        if let url = track.playableURL {
+            if usingSystem {
+                usingSystem = false
+                systemPlayer.stop()
+            }
+            player.replaceCurrentItem(with: AVPlayerItem(url: url))
+        } else if let item = track.mediaItem {
+            player.replaceCurrentItem(with: nil)
+            usingSystem = true
+            systemStartedAt = Date()
+            systemPlayer.setQueue(with: MPMediaItemCollection(items: [item]))
+        } else {
+            player.replaceCurrentItem(with: nil)
+        }
+
         Task {
             let image = await track.loadArtwork()
             await MainActor.run {
@@ -94,9 +128,46 @@ final class LocalPlayer: ObservableObject {
         }
     }
 
+    private func tick() {
+        guard isPlaying else { return }
+        if usingSystem {
+            let t = systemPlayer.currentPlaybackTime
+            elapsed = t.isFinite ? t : 0
+        } else {
+            let t = player.currentTime().seconds
+            elapsed = t.isFinite ? t : 0
+            if let d = player.currentItem?.duration.seconds, d.isFinite { duration = d }
+        }
+    }
+
     @objc private func itemDidFinish(_ note: Notification) {
         guard (note.object as? AVPlayerItem) === player.currentItem else { return }
         DispatchQueue.main.async { self.next() }
+    }
+
+    @objc private func systemStateChanged() {
+        DispatchQueue.main.async {
+            // Ignora los cambios de estado transitorios justo después de cargar/reproducir.
+            guard self.usingSystem, Date().timeIntervalSince(self.systemStartedAt) > 2 else { return }
+            switch self.systemPlayer.playbackState {
+            case .stopped:
+                if self.isPlaying { self.next() }
+            case .paused:
+                if self.isPlaying && self.systemPlayer.nowPlayingItem == nil {
+                    self.next()   // terminó la canción
+                } else {
+                    self.isPlaying = false
+                    self.updateNowPlaying()
+                }
+            case .playing:
+                if !self.isPlaying {
+                    self.isPlaying = true
+                    self.updateNowPlaying()
+                }
+            default:
+                break
+            }
+        }
     }
 
     private func updateNowPlaying() {

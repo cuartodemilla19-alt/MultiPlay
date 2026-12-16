@@ -50,6 +50,8 @@ targets:
         # Permite copiar música desde el Finder/iTunes y verla en la app Archivos
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # Acceso a la biblioteca de la app Música
+        NSAppleMusicUsageDescription: MultiPlay necesita acceso a tu biblioteca de Música para reproducir las canciones guardadas en el iPhone.
         # Spotify
         LSApplicationQueriesSchemes: [spotify]
         CFBundleURLTypes:

@@ -1,13 +1,18 @@
 import Foundation
+import MediaPlayer
 
-/// Música guardada en la memoria del iPhone (carpeta Documents/Music de la app).
-/// Se puede llenar con el botón "+" (app Archivos, iCloud Drive, USB…)
-/// o copiando archivos desde el Finder / iTunes en el Mac o PC.
+/// Dos fuentes locales:
+/// - Música del iPhone: la biblioteca de la app Música (sincronizada, comprada o de Apple Music).
+/// - Importadas: archivos copiados a la app con "+" (Archivos, iCloud Drive, USB) o desde el Finder/iTunes.
 final class LibraryStore: ObservableObject {
     static let shared = LibraryStore()
 
-    @Published private(set) var tracks: [Track] = []
+    @Published private(set) var tracks: [Track] = []        // importadas
+    @Published private(set) var deviceTracks: [Track] = []  // app Música
     @Published private(set) var isLoading = false
+    @Published private(set) var deviceAccess: MPMediaLibraryAuthorizationStatus = MPMediaLibrary.authorizationStatus()
+
+    var allTracks: [Track] { deviceTracks + tracks }
 
     static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "aif", "aiff", "caf", "flac", "alac", "mp4"]
 
@@ -23,9 +28,43 @@ final class LibraryStore: ObservableObject {
         return url
     }
 
-    private init() {}
+    private init() {
+        NotificationCenter.default.addObserver(forName: .MPMediaLibraryDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.loadDeviceLibrary()
+        }
+    }
 
     func reload() {
+        reloadImported()
+        loadDeviceLibrary()
+    }
+
+    // MARK: - App Música
+
+    func requestDeviceAccess() {
+        MPMediaLibrary.requestAuthorization { _ in
+            DispatchQueue.main.async { self.loadDeviceLibrary() }
+        }
+    }
+
+    func loadDeviceLibrary() {
+        deviceAccess = MPMediaLibrary.authorizationStatus()
+        guard deviceAccess == .authorized else {
+            deviceTracks = []
+            return
+        }
+        MPMediaLibrary.default().beginGeneratingLibraryChangeNotifications()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let items = MPMediaQuery.songs().items ?? []
+            let list = items.map(Track.init(item:))
+                .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            DispatchQueue.main.async { self.deviceTracks = list }
+        }
+    }
+
+    // MARK: - Importadas
+
+    private func reloadImported() {
         let fm = FileManager.default
 
         // Archivos copiados con el Finder aterrizan en Documents: se mueven a Music.
@@ -43,8 +82,9 @@ final class LibraryStore: ObservableObject {
             var result: [Track] = []
             for name in names { result.append(await Track.load(fileName: name)) }
             result.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            let loaded = result
             await MainActor.run {
-                self.tracks = result
+                self.tracks = loaded
                 self.isLoading = false
             }
         }
@@ -60,11 +100,13 @@ final class LibraryStore: ObservableObject {
                 print("No se pudo importar \(url.lastPathComponent):", error)
             }
         }
-        reload()
+        reloadImported()
     }
 
+    /// Solo borra canciones importadas (las de la app Música se gestionan desde Música).
     func delete(_ track: Track) {
-        try? FileManager.default.removeItem(at: track.url)
+        guard track.isImported, let url = track.playableURL else { return }
+        try? FileManager.default.removeItem(at: url)
         tracks.removeAll { $0 == track }
     }
 

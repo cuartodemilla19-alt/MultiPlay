@@ -4,7 +4,7 @@ import Foundation
 /// que usan Brave y los bloqueadores de Safari en iOS. Se aplican a nivel de red
 /// antes de que la petición salga del teléfono.
 enum AdBlockRules {
-    static let identifier = "MultiPlayAdBlock-v1"   // súbelo (v2, v3…) si cambias las reglas
+    static let identifier = "MultiPlayAdBlock-v2"   // súbelo (v3, v4…) si cambias las reglas
 
     /// Dominios de publicidad y rastreo bloqueados por completo.
     private static let blockedHosts = [
@@ -27,11 +27,7 @@ enum AdBlockRules {
         "youtube\\.com/api/stats/ads",
         "youtube\\.com/pagead/",
         "youtube\\.com/ptracking",
-        "youtube\\.com/get_midroll_",
-        "youtube\\.com/api/stats/atr",
-        "youtube\\.com/youtubei/v1/log_event",
-        "youtube\\.com/csi_204",
-        "youtube\\.com/pcs/activeview"
+        "youtube\\.com/get_midroll_"
     ]
 
     /// Elementos de anuncios que se ocultan con CSS.

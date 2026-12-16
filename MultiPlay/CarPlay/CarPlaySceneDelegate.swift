@@ -26,7 +26,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
         let library = LibraryStore.shared
         let local = LocalPlayer.shared
-        Publishers.Merge(library.$tracks.map { _ in () }, local.$index.map { _ in () })
+        Publishers.Merge3(library.$tracks.map { _ in () },
+                          library.$deviceTracks.map { _ in () },
+                          local.$index.map { _ in () })
             .debounce(for: .milliseconds(200), scheduler: RunLoop.main)
             .sink { [weak self] in self?.refreshLibrary() }
             .store(in: &cancellables)
@@ -53,7 +55,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
-                                  didDisconnect interfaceController: CPInterfaceController) {
+                                  didDisconnectInterfaceController interfaceController: CPInterfaceController) {
         cancellables.removeAll()
         self.interfaceController = nil
     }
@@ -61,7 +63,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     // MARK: - Biblioteca
 
     private func refreshLibrary() {
-        let tracks = LibraryStore.shared.tracks
+        let tracks = LibraryStore.shared.allTracks
         let current = LocalPlayer.shared.current
         let limit = CPListTemplate.maximumItemCount
 

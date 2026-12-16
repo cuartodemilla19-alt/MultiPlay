@@ -8,6 +8,21 @@ struct YouTubeView: View {
     var body: some View {
         NavigationStack {
             WebViewHost(webView: yt.webView)
+                .overlay {
+                    if let error = yt.loadError {
+                        VStack(spacing: 12) {
+                            Image(systemName: "wifi.exclamationmark").font(.largeTitle)
+                            Text("No se pudo cargar YouTube").font(.headline)
+                            Text(error).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            Button("Reintentar") { yt.reload() }.buttonStyle(.borderedProminent)
+                        }
+                        .padding(24)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .padding()
+                    } else if yt.isLoading && yt.title.isEmpty {
+                        ProgressView()
+                    }
+                }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .navigationBarLeading) {
@@ -28,7 +43,14 @@ struct YouTubeView: View {
                     ToolbarItemGroup(placement: .navigationBarTrailing) {
                         Button { yt.addCurrentToFavorites() } label: { Image(systemName: "star") }
                         Button { showFavorites = true } label: { Image(systemName: "list.star") }
-                        Button { yt.reload() } label: { Image(systemName: "arrow.clockwise") }
+                        Menu {
+                            Button { yt.reload() } label: { Label("Recargar", systemImage: "arrow.clockwise") }
+                            Toggle("Bloquear anuncios", isOn: Binding(get: { yt.blockerEnabled },
+                                                                      set: { yt.setBlocker($0) }))
+                            Toggle("Modo agresivo", isOn: Binding(get: { yt.aggressiveMode },
+                                                                  set: { yt.setAggressive($0) }))
+                                .disabled(!yt.blockerEnabled)
+                        } label: { Image(systemName: "ellipsis.circle") }
                     }
                 }
                 .sheet(isPresented: $showFavorites) { FavoritesSheet() }
