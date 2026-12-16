@@ -34,6 +34,9 @@ final class Player: ObservableObject {
     /// "Reproduciendo desde…"
     @Published private(set) var context = ""
     @Published private(set) var isPlaying = false
+    /// Lo que pidió el usuario (o la cola): seguir sonando o no. A diferencia de `isPlaying`,
+    /// no cambia si el sistema para el sonido un momento (llamada, Siri, bloqueo…).
+    private(set) var wantsToPlay = false
     @Published private(set) var isBuffering = false
     @Published private(set) var artwork: UIImage?
     @Published private(set) var notice: String?
@@ -198,6 +201,7 @@ final class Player: ObservableObject {
 
     func resume() {
         guard let item = current else { return }
+        wantsToPlay = true
         AudioRouter.shared.activate(.player)
         if isError || loadedID != item.id || !backendHasLoaded(item) {
             startCurrent(autoplay: true, at: item.isLive ? 0 : elapsed)
@@ -215,6 +219,7 @@ final class Player: ObservableObject {
 
     func pause() {
         guard let item = current else { return }
+        wantsToPlay = false
         switch item.kind.backend {
         case .native: NativeEngine.shared.pause()
         case .youtube: YouTubeController.shared.pauseBackend()
@@ -260,6 +265,7 @@ final class Player: ObservableObject {
     /// El usuario está viendo otro vídeo en la pestaña YouTube.
     func suspendForBrowser() {
         guard let item = current else { return }
+        wantsToPlay = false
         if item.kind == .youtube {
             loadedID = nil
         } else {
@@ -302,6 +308,7 @@ final class Player: ObservableObject {
         guard let item = current else { return }
         loadedID = item.id
         listened = 0
+        wantsToPlay = autoplay
         counted = false
         progress.elapsed = start
         progress.duration = item.duration
@@ -453,6 +460,7 @@ final class Player: ObservableObject {
     func backendFailed(_ backend: Backend, id: String, message: String) {
         guard id == loadedID, current?.kind.backend == backend, !isError else { return }
         isPlaying = false
+        wantsToPlay = false
         isBuffering = false
         notice = message
         isError = true

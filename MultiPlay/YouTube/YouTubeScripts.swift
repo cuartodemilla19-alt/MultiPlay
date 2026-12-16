@@ -14,6 +14,7 @@ enum YouTubeScripts {
     (function () {
       var v = document.querySelector('video');
       if (!v || !v.paused || v.ended) return;
+      if (window.__mpWant === false || window.__mpInterrupted) return;
       if (window.__mpUserPause && Date.now() - window.__mpUserPause < 3000) return;
       var p = v.play(); if (p && p.catch) p.catch(function () {});
     })();
@@ -54,17 +55,45 @@ enum YouTubeScripts {
           }
         }, true);
       });
+      // window.__mpWant: lo que quiere la app (true = que suene, false = el usuario pausó).
+      // Solo se reanuda lo que iOS pausa por su cuenta, nunca una pausa del usuario.
+      function wantsPlay() { return window.__mpWant !== false && !window.__mpInterrupted; }
+      document.addEventListener('play', function (e) {
+        var v = e.target;
+        if (!v || v.tagName !== 'VIDEO') return;
+        if (!window.__mpBackground && !window.__mpHold) window.__mpWant = true;
+      }, true);
       document.addEventListener('pause', function (e) {
         var v = e.target;
         if (!v || v.tagName !== 'VIDEO' || v.ended) return;
-        if (!window.__mpBackground) return;
         var now = Date.now();
-        if (now - (window.__mpLastGesture || 0) < 1500) return;
+        var touched = now - (window.__mpLastGesture || 0) < 1500;
+        if (!window.__mpBackground) {
+          // Pausa tocada en la página: el usuario ya no quiere que suene.
+          if (touched) window.__mpWant = false;
+          return;
+        }
+        if (touched || !wantsPlay()) return;
         if (window.__mpUserPause && now - window.__mpUserPause < 3000) return;
         setTimeout(function () {
-          if (v.paused && !v.ended) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+          if (v.paused && !v.ended && wantsPlay()) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
         }, 60);
       }, true);
+
+      // Botones de la pantalla bloqueada / auriculares / CarPlay que iOS entrega a la página:
+      // la pausa se marca como del usuario (no se reanuda sola) y la app decide qué hacer.
+      window.__mpRemote = function (action, details) {
+        if (action === 'pause' || action === 'stop') {
+          window.__mpWant = false;
+          window.__mpUserPause = Date.now();
+          var rv = document.querySelector('video');
+          if (rv && !rv.paused) rv.pause();
+        }
+        var m = { remote: action };
+        if (details && typeof details.seekTime === 'number') m.time = details.seekTime;
+        try { window.webkit.messageHandlers.mp.postMessage(m); } catch (e) {}
+      };
+      var owned = ['play', 'pause', 'stop', 'nexttrack', 'previoustrack', 'seekto'];
 
       var handlers = {};
       window.__mpAction = function (action) {
@@ -80,8 +109,14 @@ enum YouTubeScripts {
       try {
         if (navigator.mediaSession && navigator.mediaSession.setActionHandler) {
           var orig = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
+          owned.forEach(function (a) {
+            try { orig(a, function (d) { window.__mpRemote(a, d); }); } catch (e) {}
+          });
+          // Los de YouTube se guardan (siguiente/anterior en la pestaña YouTube los usa),
+          // pero los controles del sistema siguen pasando por la app.
           navigator.mediaSession.setActionHandler = function (action, handler) {
             handlers[action] = handler;
+            if (owned.indexOf(action) >= 0) return;
             try { return orig(action, handler); } catch (e) {}
           };
         }

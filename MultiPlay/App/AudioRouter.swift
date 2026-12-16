@@ -18,6 +18,7 @@ final class AudioRouter: ObservableObject {
     static let shared = AudioRouter()
 
     @Published private(set) var active: PlaybackEngine = .player
+    private var resumeAfterInterruption = false
 
     private init() {}
 
@@ -127,13 +128,28 @@ final class AudioRouter: ObservableObject {
         DispatchQueue.main.async {
             switch type {
             case .began:
-                if self.active == .player && Player.shared.isPlaying { Player.shared.pause() }
+                // Se recuerda si sonaba: al terminar solo se reanuda lo que el usuario no había pausado.
+                self.resumeAfterInterruption = self.wantsToPlay
+                YouTubeController.shared.setInterrupted(true)
+                if self.resumeAfterInterruption && self.active != .spotify { self.pause() }
             case .ended:
+                YouTubeController.shared.setInterrupted(false)
                 let opts = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
-                if opts.contains(.shouldResume) { self.play() }
+                let resume = self.resumeAfterInterruption
+                self.resumeAfterInterruption = false
+                if opts.contains(.shouldResume) && resume { self.play() }
             @unknown default:
                 break
             }
+        }
+    }
+
+    /// Si debería estar sonando: para el reproductor cuenta lo que pidió el usuario,
+    /// aunque el sistema ya haya parado el sonido por la interrupción.
+    private var wantsToPlay: Bool {
+        switch active {
+        case .player: return Player.shared.wantsToPlay || Player.shared.isPlaying
+        case .browser, .spotify: return isPlaying
         }
     }
 }

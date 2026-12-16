@@ -81,22 +81,22 @@ final class YouTubeController: NSObject, ObservableObject {
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     private static let playScript = """
-    (function(){var p=document.getElementById('movie_player');if(p&&p.playVideo){p.playVideo();}\
+    (function(){window.__mpWant=true;var p=document.getElementById('movie_player');if(p&&p.playVideo){p.playVideo();}\
     var v=document.querySelector('video');if(v&&v.paused){var r=v.play();if(r&&r.catch){r.catch(function(){});}}})();
     """
     private static let pauseScript = """
-    (function(){window.__mpUserPause=Date.now();var p=document.getElementById('movie_player');\
+    (function(){window.__mpUserPause=Date.now();window.__mpWant=false;var p=document.getElementById('movie_player');\
     if(p&&p.pauseVideo){p.pauseVideo();}var v=document.querySelector('video');if(v){v.pause();}})();
     """
     private static let releaseHold = """
     (function(){window.__mpHold=false;var v=document.querySelector('video');if(v&&!v.__mpAd){v.muted=false;}})();
     """
     private static let silenceScript = """
-    (function(){window.__mpUserPause=Date.now();window.__mpHold=true;var p=document.getElementById('movie_player');\
+    (function(){window.__mpUserPause=Date.now();window.__mpWant=false;window.__mpHold=true;var p=document.getElementById('movie_player');\
     if(p&&p.pauseVideo){p.pauseVideo();}var v=document.querySelector('video');if(v){v.pause();}})();
     """
     private static let holdPause = """
-    (function(){var v=document.querySelector('video');if(v){v.muted=true;v.pause();}\
+    (function(){window.__mpWant=false;var v=document.querySelector('video');if(v){v.muted=true;v.pause();}\
     var p=document.getElementById('movie_player');if(p&&p.pauseVideo){p.pauseVideo();}})();
     """
 
@@ -288,6 +288,8 @@ final class YouTubeController: NSObject, ObservableObject {
 
     func pauseBackend() {
         awaitingStart = false
+        wasPlayingBeforeBackground = false
+        autoplayUntil = .distantPast
         js(Self.pauseScript)
     }
 
@@ -427,7 +429,11 @@ final class YouTubeController: NSObject, ObservableObject {
     }
 
     func browserPlay() { js(Self.releaseHold + Self.playScript) }
-    func browserPause() { js(Self.pauseScript) }
+    func browserPause() {
+        wasPlayingBeforeBackground = false
+        autoplayUntil = .distantPast
+        js(Self.pauseScript)
+    }
     func browserNext() { js("window.__mpAction && window.__mpAction('nexttrack');") }
     func browserPrevious() { js("window.__mpAction && window.__mpAction('previoustrack');") }
 
@@ -481,6 +487,10 @@ final class YouTubeController: NSObject, ObservableObject {
     // MARK: - Estado que envía la página
 
     func receive(_ body: [String: Any]) {
+        if let action = body["remote"] as? String {
+            handleRemoteCommand(action, time: body["time"] as? Double)
+            return
+        }
         let playing = !(body["paused"] as? Bool ?? true)
         let vid = body["vid"] as? String ?? ""
         let ended = body["ended"] as? Bool ?? false
@@ -676,6 +686,27 @@ final class YouTubeController: NSObject, ObservableObject {
     }
 
     // MARK: - Segundo plano / pantalla bloqueada
+
+    /// Botones de la pantalla bloqueada, auriculares o CarPlay que iOS entrega a la página
+    /// (WebKit) en lugar de a la app: se aplican igual que si los recibiera la app, así
+    /// la pausa es una pausa de verdad y no se confunde con la que hace iOS al bloquear.
+    private func handleRemoteCommand(_ action: String, time: Double?) {
+        let router = AudioRouter.shared
+        switch action {
+        case "pause", "stop": router.pause()
+        case "play": router.play()
+        case "nexttrack": router.next()
+        case "previoustrack": router.previous()
+        case "seekto": if let time, time.isFinite { router.seek(to: time) }
+        default: break
+        }
+    }
+
+    /// Llamada, Siri, alarma…: mientras dure, la página no debe reanudarse sola.
+    func setInterrupted(_ on: Bool) {
+        if on { wasPlayingBeforeBackground = false }
+        js("window.__mpInterrupted = \(on ? "true" : "false");")
+    }
 
     @objc private func appWillResignActive() {
         let engine = AudioRouter.shared.active
