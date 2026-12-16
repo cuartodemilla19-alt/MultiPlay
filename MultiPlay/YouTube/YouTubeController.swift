@@ -334,6 +334,8 @@ final class YouTubeController: NSObject, ObservableObject {
         js(Self.releaseHold + Self.playScript)
     }
 
+    private var seekGeneration = 0
+
     func seekBackend(to s: Double) {
         guard s.isFinite else { return }
         DiagLog.shared.add(String(format: "Mover la canción a %.0f s", s))
@@ -345,10 +347,14 @@ final class YouTubeController: NSObject, ObservableObject {
 
     /// Si a los 2,5 s el vídeo no se ha movido (YouTube no atendió la orden), se mueve el vídeo directamente.
     private func verifySeek(to s: Double, id: String?) {
+        // Solo se comprueba la última orden: si después se movió otra vez (p. ej. Anterior vuelve al
+        // principio), la comprobación de la anterior no debe devolver la canción a donde estaba.
+        seekGeneration += 1
+        let gen = seekGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            guard let self, self.nativeID == id else { return }
+            guard let self, self.nativeID == id, self.seekGeneration == gen else { return }
             self.webView.evaluateJavaScript("(function(){var v=document.querySelector('video');return v?v.currentTime:-1;})()") { [weak self] value, _ in
-                guard let self, self.nativeID == id else { return }
+                guard let self, self.nativeID == id, self.seekGeneration == gen else { return }
                 let t = (value as? Double) ?? (value as? NSNumber)?.doubleValue ?? -1
                 guard t >= 0, abs(t - s) > 4 else {
                     DiagLog.shared.add(String(format: "La canción está en %.0f s", t))
@@ -1007,6 +1013,7 @@ final class YouTubeController: NSObject, ObservableObject {
             switch (action, handled) {
             case ("seekto", _), (_, "restart"):
                 let t = handled == "restart" ? 0 : (time ?? 0)
+                seekGeneration += 1   // anula la comprobación de una orden anterior de la barra
                 if router.active == .browser {
                     browserProgress.update(elapsed: t, duration: duration)
                 } else {
