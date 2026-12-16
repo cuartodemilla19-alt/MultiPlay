@@ -66,7 +66,7 @@ struct SpotifyView: View {
             .refreshable { spotify.refreshRecommended() }
             .scrollContentBackground(.hidden)
             .background(Theme.background.ignoresSafeArea())
-            .tint(Theme.color(for: .spotify))
+            .tint(Theme.spotifyGreen)
             .navigationTitle("Spotify")
             .navigationBarTitleDisplayMode(.inline)
             .withMiniPlayer()

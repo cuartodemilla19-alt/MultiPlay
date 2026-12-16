@@ -1,9 +1,9 @@
 import UIKit
 import WebKit
 
-/// Mantiene el WKWebView de YouTube siempre dentro de la ventana (detrás de la interfaz)
-/// cuando su pestaña no está visible. Si WebKit lo ve fuera de la ventana, puede
-/// pausar o frenar la reproducción.
+/// Mantiene los WKWebView de los reproductores web siempre dentro de la ventana
+/// (detrás de la interfaz) cuando no se están mostrando. Si WebKit los ve fuera
+/// de la ventana, puede pausar o frenar la reproducción.
 enum WebViewParking {
     static func keyWindow() -> UIWindow? {
         let windows = UIApplication.shared.connectedScenes
@@ -26,31 +26,52 @@ enum WebViewParking {
     }
 }
 
-/// Contenedor de la pestaña YouTube: muestra el WebView y lo "aparca" al salir.
+/// Muestra un WebView compartido (pestaña YouTube o vídeo en "Ahora suena").
+/// Si hay varios contenedores a la vez, se lo queda el último que apareció;
+/// al desaparecer, vuelve al anterior o se aparca detrás de la interfaz.
 final class WebViewContainer: UIView {
     let webView: WKWebView
+    let interactive: Bool
 
-    init(webView: WKWebView) {
+    private struct Weak { weak var view: WebViewContainer? }
+    private static var stack: [Weak] = []
+
+    init(webView: WKWebView, interactive: Bool = true) {
         self.webView = webView
+        self.interactive = interactive
         super.init(frame: .zero)
         clipsToBounds = true
+        backgroundColor = .black
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        Self.stack.removeAll { $0.view == nil || $0.view === self }
         if window != nil {
-            webView.removeFromSuperview()
-            webView.isUserInteractionEnabled = true
-            webView.frame = bounds
-            webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            addSubview(webView)
+            Self.stack.append(Weak(view: self))
+            attach()
         } else if webView.superview === self {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.window == nil, self.webView.superview === self else { return }
-                WebViewParking.park(self.webView)
-            }
+            DispatchQueue.main.async { [weak self] in self?.handOver() }
+        }
+    }
+
+    private func attach() {
+        webView.removeFromSuperview()
+        webView.isUserInteractionEnabled = interactive
+        webView.frame = bounds
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(webView)
+    }
+
+    /// Devuelve el WebView al contenedor anterior que siga visible, o lo aparca.
+    private func handOver() {
+        guard window == nil, webView.superview === self else { return }
+        if let previous = Self.stack.last(where: { $0.view?.webView === webView && $0.view?.window != nil })?.view {
+            previous.attach()
+        } else {
+            WebViewParking.park(webView)
         }
     }
 }

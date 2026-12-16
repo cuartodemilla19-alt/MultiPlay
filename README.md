@@ -6,9 +6,31 @@ App de iPhone (SwiftUI) que reproduce música de varias fuentes y funciona en Ca
 |---|---|---|
 | **Memoria interna** | Importas MP3/M4A/FLAC/WAV/AIFF… con el botón **+** (Archivos, iCloud Drive, USB) o los copias desde el Finder/iTunes. Se guardan en la app y suenan con `AVPlayer`. | Lista de canciones, aleatorio y pantalla "Ahora suena" |
 | **YouTube / YouTube Music** | Navegador interno (`WKWebView`) con bloqueador de anuncios como Brave: reglas de red nativas de WebKit + scripts que quitan los anuncios del reproductor y saltan los que se cuelan. | Play/pausa, siguiente, anterior y tus **favoritos** (★) |
+| **SoundCloud** | Pega un enlace: suena con el reproductor oficial para webs de SoundCloud (Widget API). | Dentro de tus playlists |
+| **Radio en directo** | Miles de emisoras de [radio-browser.info](https://www.radio-browser.info) con `AVPlayer`. | Pestaña Radio |
+| **Enlaces** | MP3/M4A/AAC/FLAC/streams HTTP pegados desde Buscar o Tu biblioteca. | Dentro de tus playlists |
 | **Spotify** | Spotify iOS SDK (App Remote): controla la app oficial de Spotify. | Controles y playlists "Para ti" |
 
 Los botones del volante, los auriculares y la pantalla de bloqueo controlan siempre la fuente activa. Al reproducir una fuente se pausan las demás.
+
+## Funciones (v2)
+
+Un solo reproductor (`Core/Player.swift`) con una cola que mezcla todas las fuentes:
+
+- **Playlists propias mezcladas**: canciones del iPhone, YouTube, SoundCloud, radios y enlaces en la misma lista. Se pueden fijar en Inicio, renombrar y reordenar.
+- **YouTube como YouTube Music**: selector **Canción / Vídeo** en «Ahora suena». El reproductor se deja precargado al abrir la app y al buscar, y cambia de canción sin recargar la página.
+- **Reproducción automática**: al acabar la cola sigue con canciones parecidas (la radio de YouTube Music). También puedes pedir «Radio de esta canción».
+- **Ecualizador de 10 bandas** (31 Hz–16 kHz) con 18 presets, presets propios, preamplificador, balance, mono y limitador. Va en un `MTAudioProcessingTap` con filtros biquad. En YouTube hay un modo experimental con Web Audio.
+- **Velocidad** de 0,5× a 2× sin cambiar el tono de la voz.
+- **Letras sincronizadas** gratis ([LRCLIB](https://lrclib.net)): la línea actual se resalta y, si tocas una línea, la canción salta a ese punto.
+- **Estadísticas cuando quieras**: minutos por día, canciones y artistas más escuchados.
+- **Temporizador para dormir**: por minutos o al acabar la canción.
+- **Control y privacidad**:
+  - Ocultar canciones para que no suenen en listas, en aleatorio ni en la radio.
+  - Borrar el historial, las búsquedas o las estadísticas.
+  - Todo se guarda solo en el iPhone.
+- **Aleatorio de verdad**: no repite hasta acabar la lista; al quitarlo se vuelve al orden original.
+- La app recuerda la última canción y la posición al volver a abrirla.
 
 ## Requisitos
 
@@ -84,9 +106,10 @@ Sin el SDK la app compila igual, y la pestaña Spotify muestra estas instruccion
 
 ## YouTube: búsqueda y reproducción nativas
 
-- **Buscar** consulta la API interna de YouTube Music (`YouTubeSearch.swift`, filtro «Canciones»), sin abrir el navegador. Si falla, busca vídeos en YouTube normal.
-- Al elegir una canción, el WebView de m.youtube.com, oculto detrás de la interfaz, hace de reproductor. La primera canción carga `watch?v=ID` y las siguientes cambian con `movie_player.loadVideoById`, sin recargar la página: es más rápido y aguanta mejor la pantalla bloqueada.
-- La cola, el modo aleatorio y la repetición son de la app. **Me gusta** y **Escuchado recientemente** se guardan en el iPhone y aparecen en Inicio, en Tu biblioteca y en CarPlay.
+- **Buscar** consulta la API interna de YouTube Music (`YouTubeSearch.swift`, filtro «Canciones»), sin abrir el navegador, con sugerencias mientras escribes. Los filtros Vídeos y Radio buscan en YouTube normal y en radio-browser.
+- Al elegir una canción, el WebView de m.youtube.com, oculto detrás de la interfaz, hace de reproductor. Al abrir la app se carga en pausa y en silencio («en espera»), así la primera canción empieza enseguida. Las siguientes cambian con `movie_player.loadVideoById`, sin recargar la página.
+- En modo **Vídeo**, el mismo WebView se muestra en «Ahora suena» con una hoja de estilo que deja solo el reproductor.
+- La cola, el modo aleatorio y la repetición son de la app. **Me gusta**, **Escuchado recientemente** y las playlists se guardan en `Application Support/library.json` y aparecen en Inicio, en Tu biblioteca y en CarPlay.
 - Si YouTube no consigue reproducir algo (vídeo no disponible, sin conexión…), «Ahora suena» lo explica en lugar de quedarse en blanco y, si es posible, pasa a la siguiente.
 - El aviso de cookies de la UE se rechaza automáticamente, como hace Brave.
 - La pestaña **YouTube** sigue siendo el navegador completo, para tu cuenta, tus listas, etc.
@@ -119,9 +142,12 @@ Si cambias las reglas, sube la versión en `AdBlockRules.identifier` (`-v2`, `-v
 MultiPlay/
 ├── project.yml                  ← configuración del proyecto (XcodeGen)
 └── MultiPlay/
-    ├── App/          MultiPlayApp, AppState (pestañas), AudioRouter (fuente activa, aleatorio/repetir, comandos remotos)
-    ├── Local/        Track, LibraryStore (canciones, álbumes, artistas), LocalPlayer (AVPlayer + cola)
-    ├── YouTube/      YouTubeController (reproductor + navegador), YouTubeSearch, AdBlockRules, YouTubeScripts
+    ├── App/          MultiPlayApp, AppState (pestañas, avisos, diálogos), AudioRouter (motor activo, comandos remotos)
+    ├── Core/         MediaItem, Player (cola única), NativeEngine (AVPlayer), UserLibrary (playlists, Me gusta,
+    │                 estadísticas), AudioEffects + EQTap (ecualizador)
+    ├── Local/        Track, LibraryStore (canciones, álbumes, artistas), ArtworkCache
+    ├── Sources/      SoundCloudPlayer, OnlineSources (radios, enlaces, letras)
+    ├── YouTube/      YouTubeController (motor + navegador), YouTubeSearch, AdBlockRules, YouTubeScripts
     ├── Spotify/      SpotifyController (App Remote, opcional con #if canImport)
     ├── CarPlay/      CarPlaySceneDelegate (pestañas + Ahora suena)
     └── UI/           Inicio, Buscar, Tu biblioteca, colecciones, Ahora suena, mini reproductor, navegador YouTube
@@ -129,5 +155,5 @@ MultiPlay/
 
 ## Ideas para seguir
 
-- Listas de reproducción propias y modo aleatorio/repetir persistente.
-- Más fuentes: radios por internet (streams HTTP con `AVPlayer`), podcasts o un servidor propio como Jellyfin, Navidrome o Plex.
+- Más fuentes: podcasts o un servidor propio como Jellyfin, Navidrome o Plex.
+- Importar playlists de Spotify (requiere su API web con inicio de sesión).

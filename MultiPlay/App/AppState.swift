@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Navegación compartida entre pestañas.
+/// Navegación compartida entre pestañas y avisos breves.
 final class AppState: ObservableObject {
     static let shared = AppState()
 
@@ -11,12 +11,27 @@ final class AppState: ObservableObject {
     /// Búsqueda pedida desde otra pantalla (p. ej. un género en Inicio).
     @Published var pendingSearch: String?
     @Published var showNowPlaying = false
+    /// Aviso breve en la parte inferior ("Añadida a la playlist…").
+    @Published private(set) var toastText: String?
+
+    private var toastWork: DispatchWorkItem?
 
     private init() {}
 
     func search(_ query: String) {
         pendingSearch = query
         tab = .search
+        showNowPlaying = false
+    }
+
+    func toast(_ text: String) {
+        toastWork?.cancel()
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { toastText = text }
+        let work = DispatchWorkItem { [weak self] in
+            withAnimation(.easeOut(duration: 0.25)) { self?.toastText = nil }
+        }
+        toastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
     }
 }
 
@@ -27,7 +42,64 @@ enum LibraryRoute: Hashable {
     case imported
     case liked
     case recent
+    case playlist(UUID)
+    case hidden
+    case stats
+    case radio
     case spotify
+}
+
+/// Diálogos de texto con UIKit: funcionan encima de cualquier hoja o pantalla completa.
+enum Prompt {
+    static func text(title: String,
+                     message: String? = nil,
+                     placeholder: String,
+                     initial: String = "",
+                     action: String,
+                     completion: @escaping (String) -> Void) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addTextField { field in
+            field.placeholder = placeholder
+            field.text = initial
+            field.autocapitalizationType = .sentences
+            field.clearButtonMode = .whileEditing
+        }
+        alert.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
+        alert.addAction(UIAlertAction(title: action, style: .default) { [weak alert] _ in
+            completion(alert?.textFields?.first?.text ?? "")
+        })
+        present(alert)
+    }
+
+    static func confirm(title: String, message: String?, action: String, completion: @escaping () -> Void) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancelar", style: .cancel))
+        alert.addAction(UIAlertAction(title: action, style: .destructive) { _ in completion() })
+        present(alert)
+    }
+
+    static func share(_ url: URL) {
+        present(UIActivityViewController(activityItems: [url], applicationActivities: nil))
+    }
+
+    private static func present(_ controller: UIViewController) {
+        guard var top = WebViewParking.keyWindow()?.rootViewController else { return }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = top.view
+            popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+        }
+        top.present(controller, animated: true)
+    }
+
+    /// Crea una playlist nueva (opcionalmente con canciones).
+    static func newPlaylist(with items: [MediaItem] = [], completion: ((Playlist) -> Void)? = nil) {
+        text(title: "Nueva playlist", placeholder: "Nombre de la playlist", action: "Crear") { name in
+            let list = UserLibrary.shared.createPlaylist(named: name, with: items)
+            AppState.shared.toast(items.isEmpty ? "Playlist «\(list.name)» creada" : "Añadida a «\(list.name)»")
+            completion?(list)
+        }
+    }
 }
 
 /// Aspecto de las barras del sistema (oscuro, estilo reproductor profesional).

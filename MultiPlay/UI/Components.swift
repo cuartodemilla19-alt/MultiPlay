@@ -32,10 +32,11 @@ struct ArtworkView: View {
     }
 }
 
-/// Carátula descargada de internet (YouTube).
+/// Carátula descargada de internet.
 struct RemoteArtwork: View {
     let url: URL?
     var cornerRadius: CGFloat = 4
+    var placeholder: String = "music.note"
 
     var body: some View {
         Rectangle()
@@ -45,7 +46,7 @@ struct RemoteArtwork: View {
                     if let image = phase.image {
                         image.resizable().scaledToFill()
                     } else {
-                        Image(systemName: "music.note")
+                        Image(systemName: placeholder)
                             .font(.title3)
                             .foregroundStyle(Theme.secondaryText)
                     }
@@ -64,6 +65,76 @@ struct TrackThumb: View {
     var body: some View {
         ArtworkView(image: image, placeholder: "music.note", cornerRadius: cornerRadius)
             .task(id: track.id) { image = await ArtworkCache.shared.thumbnail(for: track) }
+    }
+}
+
+/// Carátula de cualquier elemento (iPhone, YouTube, SoundCloud, radio, enlace).
+struct ItemArtwork: View {
+    let item: MediaItem
+    var cornerRadius: CGFloat = 4
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        if item.kind == .local, let track = library.cachedTrack(id: item.ref) {
+            TrackThumb(track: track, cornerRadius: cornerRadius)
+        } else if let url = item.artworkURL {
+            RemoteArtwork(url: url, cornerRadius: cornerRadius, placeholder: item.kind.icon)
+        } else {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(LinearGradient(colors: [item.kind.color.opacity(0.85), item.kind.color.opacity(0.35)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay {
+                    GeometryReader { geo in
+                        Image(systemName: item.kind == .local ? "music.note" : item.kind.icon)
+                            .font(.system(size: min(geo.size.width, geo.size.height) * 0.38, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+        }
+    }
+}
+
+/// Portada de playlist: mosaico con las 4 primeras carátulas.
+struct PlaylistCover: View {
+    let playlist: Playlist
+    var cornerRadius: CGFloat = 4
+
+    var body: some View {
+        let arts = distinctArtworks
+        Group {
+            if arts.count >= 4 {
+                GeometryReader { geo in
+                    let half = geo.size.width / 2
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            ItemArtwork(item: arts[0], cornerRadius: 0).frame(width: half, height: half)
+                            ItemArtwork(item: arts[1], cornerRadius: 0).frame(width: half, height: half)
+                        }
+                        HStack(spacing: 0) {
+                            ItemArtwork(item: arts[2], cornerRadius: 0).frame(width: half, height: half)
+                            ItemArtwork(item: arts[3], cornerRadius: 0).frame(width: half, height: half)
+                        }
+                    }
+                }
+            } else if let first = arts.first {
+                ItemArtwork(item: first, cornerRadius: 0)
+            } else {
+                GradientTile(gradient: Theme.playlistGradient, symbol: "music.note.list", cornerRadius: 0)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+
+    private var distinctArtworks: [MediaItem] {
+        var seen = Set<String>()
+        var result: [MediaItem] = []
+        for item in playlist.items {
+            let key = item.artwork.isEmpty ? item.id : item.artwork
+            if seen.insert(key).inserted { result.append(item) }
+            if result.count == 4 { break }
+        }
+        return result
     }
 }
 
@@ -87,81 +158,49 @@ struct GradientTile: View {
     }
 }
 
-// MARK: - Filas de canciones
+// MARK: - Filas
 
-/// Fila de canción local.
-struct TrackRow: View {
-    let track: Track
-    let isCurrent: Bool
-    let isPlaying: Bool
+/// Fila de canción/emisora de cualquier fuente, con menú (··· o mantener pulsado).
+struct ItemRow: View {
+    let item: MediaItem
     var number: Int? = nil
+    var playlistID: UUID? = nil
+    var showsMenu = true
     let onTap: () -> Void
 
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 12) {
-                if let number {
-                    Text("\(number)")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(isCurrent ? Theme.accent : Theme.secondaryText)
-                        .frame(width: 26)
-                } else {
-                    TrackThumb(track: track).frame(width: 50, height: 50)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(track.title)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(isCurrent ? Theme.accent : Color.white)
-                        .lineLimit(1)
-                    HStack(spacing: 4) {
-                        if track.isProtected {
-                            Image(systemName: "applelogo").font(.caption2)
-                        }
-                        Text(number == nil && !track.album.isEmpty ? "\(track.artist) · \(track.album)" : track.artist)
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondaryText)
-                    .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if isCurrent {
-                    EqualizerBars(animating: isPlaying)
-                } else if track.duration > 0 {
-                    Text(Theme.time(track.duration))
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(Theme.secondaryText)
-                }
-            }
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// Fila de canción de YouTube con menú (Me gusta, a continuación).
-struct SongRow: View {
-    let song: YouTubeSong
-    let isCurrent: Bool
-    let isPlaying: Bool
-    let onTap: () -> Void
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var library: UserLibrary
+    @EnvironmentObject private var router: AudioRouter
 
     var body: some View {
+        let isCurrent = router.active == .player && player.current?.id == item.id
         HStack(spacing: 4) {
             Button(action: onTap) {
                 HStack(spacing: 12) {
-                    RemoteArtwork(url: song.thumbnailURL, cornerRadius: 4)
-                        .frame(width: 50, height: 50)
+                    if let number {
+                        Text("\(number)")
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(isCurrent ? Theme.accent : Theme.secondaryText)
+                            .frame(width: 26)
+                    } else {
+                        ItemArtwork(item: item, cornerRadius: item.isLive ? 25 : 4)
+                            .frame(width: 50, height: 50)
+                    }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(song.title)
+                        Text(item.title)
                             .font(.body.weight(.medium))
                             .foregroundStyle(isCurrent ? Theme.accent : Color.white)
                             .lineLimit(1)
                         HStack(spacing: 4) {
-                            Image(systemName: "play.rectangle.fill")
-                                .font(.caption2)
-                                .foregroundStyle(Theme.color(for: .youtube))
-                            Text(song.subtitle.isEmpty ? "YouTube" : song.subtitle)
+                            if library.isLiked(item) {
+                                Image(systemName: "heart.fill")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(Theme.accent)
+                            }
+                            Image(systemName: item.kind.icon)
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(item.kind.color)
+                            Text(number == nil ? item.subtitle : item.artist)
                         }
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondaryText)
@@ -169,9 +208,13 @@ struct SongRow: View {
                     }
                     Spacer(minLength: 8)
                     if isCurrent {
-                        EqualizerBars(animating: isPlaying)
-                    } else if song.duration > 0 {
-                        Text(Theme.time(song.duration))
+                        EqualizerBars(animating: player.isPlaying)
+                    } else if item.isLive {
+                        Text("EN DIRECTO")
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundStyle(item.kind.color)
+                    } else if item.duration > 0 {
+                        Text(Theme.time(item.duration))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(Theme.secondaryText)
                     }
@@ -180,30 +223,123 @@ struct SongRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            SongMenu(song: song)
+            if showsMenu {
+                ItemMenu(item: item, playlistID: playlistID)
+            }
+        }
+        .opacity(library.isHidden(item) ? 0.45 : 1)
+        .contextMenu {
+            ItemMenuItems(item: item, playlistID: playlistID)
         }
     }
 }
 
-struct SongMenu: View {
-    let song: YouTubeSong
-    @EnvironmentObject private var youtube: YouTubeController
+struct ItemMenu: View {
+    let item: MediaItem
+    var playlistID: UUID? = nil
 
     var body: some View {
         Menu {
-            let liked = youtube.isLiked(song)
-            Button { youtube.toggleLike(song) } label: {
-                Label(liked ? "Quitar de Me gusta" : "Añadir a Me gusta", systemImage: liked ? "heart.slash" : "heart")
-            }
-            Button { youtube.playNext(song) } label: {
-                Label("Reproducir a continuación", systemImage: "text.badge.plus")
-            }
+            ItemMenuItems(item: item, playlistID: playlistID)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Theme.secondaryText)
                 .frame(width: 34, height: 44)
                 .contentShape(Rectangle())
+        }
+    }
+}
+
+/// Acciones de una canción (se usan en el menú ···, al mantener pulsado y en "Ahora suena").
+struct ItemMenuItems: View {
+    let item: MediaItem
+    var playlistID: UUID? = nil
+    var includeQueueActions = true
+
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var library: UserLibrary
+
+    var body: some View {
+        let liked = library.isLiked(item)
+        let hidden = library.isHidden(item)
+
+        Button {
+            library.toggleLike(item)
+            AppState.shared.toast(liked ? "Quitada de Me gusta" : "Añadida a Me gusta")
+        } label: {
+            Label(liked ? "Quitar de Me gusta" : "Me gusta", systemImage: liked ? "heart.slash" : "heart")
+        }
+
+        Menu {
+            Button { Prompt.newPlaylist(with: [item]) } label: {
+                Label("Nueva playlist…", systemImage: "plus")
+            }
+            ForEach(library.playlists) { list in
+                Button {
+                    let added = library.add([item], to: list.id)
+                    AppState.shared.toast(added > 0 ? "Añadida a «\(list.name)»" : "Ya estaba en «\(list.name)»")
+                } label: {
+                    Label(list.name, systemImage: library.contains(item, in: list.id) ? "checkmark" : "music.note.list")
+                }
+            }
+        } label: {
+            Label("Añadir a playlist", systemImage: "text.badge.plus")
+        }
+
+        if includeQueueActions {
+            Button { player.playNext(item) } label: {
+                Label("Reproducir a continuación", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button { player.addToQueue(item) } label: {
+                Label("Añadir a la cola", systemImage: "text.line.last.and.arrowtriangle.forward")
+            }
+        }
+
+        if !item.isLive {
+            Button { player.startRadio(from: item) } label: {
+                Label("Radio de esta canción", systemImage: "dot.radiowaves.left.and.right")
+            }
+        }
+
+        if !item.artist.isEmpty && !item.isLive {
+            Button { AppState.shared.search(item.artist) } label: {
+                Label("Buscar más de \(item.artist)", systemImage: "magnifyingglass")
+            }
+        }
+
+        if let url = item.shareURL {
+            Button { Prompt.share(url) } label: {
+                Label("Compartir", systemImage: "square.and.arrow.up")
+            }
+        }
+
+        if let id = playlistID {
+            Button(role: .destructive) { library.remove(item, from: id) } label: {
+                Label("Quitar de esta playlist", systemImage: "minus.circle")
+            }
+        }
+
+        Button(role: hidden ? nil : .destructive) {
+            if hidden {
+                library.unhide(item)
+                AppState.shared.toast("Volverá a sonar")
+            } else {
+                library.hide(item)
+                AppState.shared.toast("Oculta: no sonará en listas, aleatorio ni radio")
+            }
+        } label: {
+            Label(hidden ? "Mostrar de nuevo" : "Ocultar canción", systemImage: hidden ? "eye" : "eye.slash")
+        }
+
+        if item.kind == .local, let track = item.track, track.isImported {
+            Button(role: .destructive) {
+                Prompt.confirm(title: "¿Eliminar «\(item.title)»?",
+                               message: "Se borrará el archivo importado de MultiPlay.",
+                               action: "Eliminar") { LibraryStore.shared.delete(track) }
+            } label: {
+                Label("Eliminar archivo", systemImage: "trash")
+            }
         }
     }
 }
@@ -408,6 +544,27 @@ struct ScrubBar: View {
     }
 }
 
+/// Aviso breve flotante.
+struct ToastOverlay: View {
+    @EnvironmentObject private var app: AppState
+
+    var body: some View {
+        if let text = app.toastText {
+            Text(text)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.black)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+                .padding(.horizontal, 24)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 // MARK: - Controles del sistema
 
 /// Botón de AirPlay / Bluetooth.
@@ -420,20 +577,4 @@ struct RoutePickerButton: UIViewRepresentable {
         return view
     }
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
-}
-
-extension View {
-    /// Menú contextual "Eliminar" solo cuando se puede borrar.
-    @ViewBuilder
-    func deletable(_ enabled: Bool, action: @escaping () -> Void) -> some View {
-        if enabled {
-            contextMenu {
-                Button(role: .destructive, action: action) {
-                    Label("Eliminar de MultiPlay", systemImage: "trash")
-                }
-            }
-        } else {
-            self
-        }
-    }
 }

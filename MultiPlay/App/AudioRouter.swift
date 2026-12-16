@@ -2,33 +2,24 @@ import AVFoundation
 import MediaPlayer
 import UIKit
 
-enum AudioSource: String {
-    case local, youtube, spotify
+/// Quién controla el audio ahora mismo.
+enum PlaybackEngine {
+    /// El reproductor de MultiPlay (cola con iPhone, YouTube, SoundCloud, radio…).
+    case player
+    /// Un vídeo que el usuario abrió en la pestaña YouTube (navegador).
+    case browser
+    /// La app de Spotify, controlada a distancia.
+    case spotify
 }
 
-enum RepeatMode: String {
-    case off, all, one
-}
-
-/// Decide qué fuente está activa, pausa las demás y recibe los comandos
-/// remotos (pantalla de bloqueo, auriculares, volante y botones de CarPlay).
+/// Decide qué motor está activo, pausa los demás y recibe los comandos remotos
+/// (pantalla de bloqueo, auriculares, volante y botones de CarPlay).
 final class AudioRouter: ObservableObject {
     static let shared = AudioRouter()
 
-    @Published private(set) var active: AudioSource = .local
-    /// Orden aleatorio y repetición (afectan a la biblioteca y a la cola de YouTube).
-    @Published var shuffle = false
-    @Published var repeatMode: RepeatMode = .off
+    @Published private(set) var active: PlaybackEngine = .player
 
     private init() {}
-
-    func cycleRepeat() {
-        switch repeatMode {
-        case .off: repeatMode = .all
-        case .all: repeatMode = .one
-        case .one: repeatMode = .off
-        }
-    }
 
     func configure() {
         let session = AVAudioSession.sharedInstance()
@@ -46,37 +37,43 @@ final class AudioRouter: ObservableObject {
         UIApplication.shared.beginReceivingRemoteControlEvents()
     }
 
-    /// Activa una fuente y pausa las otras.
-    func activate(_ source: AudioSource) {
-        guard source != active else { return }
-        active = source   // primero, para que las otras no publiquen "Now Playing" al pausarse
-        if source != .local { LocalPlayer.shared.pause() }
-        if source != .youtube { YouTubeController.shared.pause() }
-        if source != .spotify { SpotifyController.shared.pause() }
-        // La sesión de audio activa es lo que permite seguir sonando con la pantalla bloqueada.
-        if source != .spotify { try? AVAudioSession.sharedInstance().setActive(true) }
+    func activate(_ engine: PlaybackEngine) {
+        if engine != .spotify { try? AVAudioSession.sharedInstance().setActive(true) }
+        guard engine != active else { return }
+        active = engine   // primero, para que los demás no publiquen "Ahora suena" al pausarse
+        switch engine {
+        case .player:
+            YouTubeController.shared.pauseBrowserVideo()
+            SpotifyController.shared.pause()
+        case .browser:
+            Player.shared.suspendForBrowser()
+            SpotifyController.shared.pause()
+        case .spotify:
+            Player.shared.pause()
+            YouTubeController.shared.pauseBrowserVideo()
+        }
     }
 
     var isPlaying: Bool {
         switch active {
-        case .local: return LocalPlayer.shared.isPlaying
-        case .youtube: return YouTubeController.shared.isPlaying
+        case .player: return Player.shared.isPlaying
+        case .browser: return YouTubeController.shared.isPlaying
         case .spotify: return !SpotifyController.shared.isPaused
         }
     }
 
     func play() {
         switch active {
-        case .local: LocalPlayer.shared.resume()
-        case .youtube: YouTubeController.shared.play()
+        case .player: Player.shared.resume()
+        case .browser: YouTubeController.shared.browserPlay()
         case .spotify: SpotifyController.shared.resume()
         }
     }
 
     func pause() {
         switch active {
-        case .local: LocalPlayer.shared.pause()
-        case .youtube: YouTubeController.shared.pause()
+        case .player: Player.shared.pause()
+        case .browser: YouTubeController.shared.browserPause()
         case .spotify: SpotifyController.shared.pause()
         }
     }
@@ -85,24 +82,24 @@ final class AudioRouter: ObservableObject {
 
     func next() {
         switch active {
-        case .local: LocalPlayer.shared.next()
-        case .youtube: YouTubeController.shared.next()
+        case .player: Player.shared.next()
+        case .browser: YouTubeController.shared.browserNext()
         case .spotify: SpotifyController.shared.next()
         }
     }
 
     func previous() {
         switch active {
-        case .local: LocalPlayer.shared.previous()
-        case .youtube: YouTubeController.shared.previous()
+        case .player: Player.shared.previous()
+        case .browser: YouTubeController.shared.browserPrevious()
         case .spotify: SpotifyController.shared.previous()
         }
     }
 
     func seek(to seconds: Double) {
         switch active {
-        case .local: LocalPlayer.shared.seek(to: seconds)
-        case .youtube: YouTubeController.shared.seek(to: seconds)
+        case .player: Player.shared.seek(to: seconds)
+        case .browser: YouTubeController.shared.browserSeek(to: seconds)
         case .spotify: SpotifyController.shared.seek(to: seconds)
         }
     }
@@ -130,7 +127,7 @@ final class AudioRouter: ObservableObject {
         DispatchQueue.main.async {
             switch type {
             case .began:
-                if self.active == .local { LocalPlayer.shared.pause() }
+                if self.active == .player && Player.shared.isPlaying { Player.shared.pause() }
             case .ended:
                 let opts = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
                 if opts.contains(.shouldResume) { self.play() }
@@ -149,12 +146,16 @@ enum NowPlaying {
                         duration: Double,
                         elapsed: Double,
                         isPlaying: Bool,
-                        artwork: UIImage?) {
+                        artwork: UIImage?,
+                        isLive: Bool = false,
+                        rate: Double = 1) {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
-            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? rate : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: rate,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyIsLiveStream: isLive
         ]
         if let artist, !artist.isEmpty { info[MPMediaItemPropertyArtist] = artist }
         if let album, !album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = album }

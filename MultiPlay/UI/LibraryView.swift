@@ -1,10 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Pestaña "Tu biblioteca": listas, álbumes, artistas y canciones.
+/// Pestaña "Tu biblioteca": playlists mezcladas, Me gusta, música del iPhone, álbumes y artistas.
 struct LibraryView: View {
     enum Filter: String, CaseIterable, Identifiable {
-        case liked = "Me gusta"
+        case playlists = "Playlists"
         case songs = "Canciones"
         case albums = "Álbumes"
         case artists = "Artistas"
@@ -13,14 +13,22 @@ struct LibraryView: View {
     }
 
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var youtube: YouTubeController
-    @EnvironmentObject private var local: LocalPlayer
-    @EnvironmentObject private var router: AudioRouter
+    @EnvironmentObject private var user: UserLibrary
+    @EnvironmentObject private var player: Player
     @State private var filter: Filter?
     @State private var importing = false
+    @State private var showLink = false
+    @State private var path = NavigationPath()
+
+    private var sortedPlaylists: [Playlist] {
+        user.playlists.sorted { a, b in
+            if a.pinned != b.pinned { return a.pinned }
+            return a.updated > b.updated
+        }
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
@@ -43,6 +51,7 @@ struct LibraryView: View {
                     filter = .imported
                 }
             }
+            .sheet(isPresented: $showLink) { AddLinkSheet().appEnvironment() }
             .task {
                 if library.deviceAccess == .notDetermined { library.requestDeviceAccess() }
             }
@@ -62,7 +71,19 @@ struct LibraryView: View {
                 .font(.title.bold())
                 .foregroundStyle(.white)
             Spacer()
-            Button { importing = true } label: {
+            Menu {
+                Button {
+                    Prompt.newPlaylist { list in path.append(LibraryRoute.playlist(list.id)) }
+                } label: {
+                    Label("Nueva playlist", systemImage: "music.note.list")
+                }
+                Button { showLink = true } label: {
+                    Label("Añadir desde un enlace", systemImage: "link")
+                }
+                Button { importing = true } label: {
+                    Label("Importar archivos de audio", systemImage: "square.and.arrow.down")
+                }
+            } label: {
                 Image(systemName: "plus")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(.white)
@@ -103,11 +124,11 @@ struct LibraryView: View {
     private var content: some View {
         switch filter {
         case .none: overview
-        case .liked: likedList
-        case .songs: songsList(library.allTracks, title: "Canciones", allowsDelete: false)
+        case .playlists: playlistsList
+        case .songs: songsList(library.allTracks, title: "Canciones", imported: false)
         case .albums: albumsGrid
         case .artists: artistsList
-        case .imported: songsList(library.tracks, title: "Importadas", allowsDelete: true)
+        case .imported: songsList(library.tracks, title: "Importadas", imported: true)
         }
     }
 
@@ -115,25 +136,28 @@ struct LibraryView: View {
         VStack(spacing: 4) {
             NavigationLink(value: LibraryRoute.liked) {
                 row(title: "Canciones que te gustan",
-                    subtitle: "Lista · \(Theme.songs(youtube.liked.count))",
+                    subtitle: "Playlist · \(Theme.songs(user.liked.count))",
                     pinned: true) {
                     GradientTile(gradient: Theme.likedGradient, symbol: "heart.fill")
                 }
             }
+            NavigationLink(value: LibraryRoute.recent) {
+                row(title: "Escuchado recientemente",
+                    subtitle: "Historial · \(Theme.songs(user.recent.count))",
+                    pinned: true) {
+                    GradientTile(gradient: Theme.recentGradient, symbol: "clock.fill")
+                }
+            }
+            ForEach(sortedPlaylists) { list in
+                playlistRow(list)
+            }
             NavigationLink(value: LibraryRoute.allSongs) {
                 row(title: "Música del iPhone",
                     subtitle: library.deviceAccess == .authorized
-                        ? "Lista · \(Theme.songs(library.deviceTracks.count))"
+                        ? "App Música · \(Theme.songs(library.deviceTracks.count))"
                         : "Toca para permitir el acceso",
-                    pinned: true) {
+                    pinned: false) {
                     GradientTile(gradient: Theme.deviceGradient, symbol: "iphone")
-                }
-            }
-            NavigationLink(value: LibraryRoute.recent) {
-                row(title: "Escuchado recientemente",
-                    subtitle: "Lista · \(Theme.songs(youtube.recent.count))",
-                    pinned: true) {
-                    GradientTile(gradient: Theme.recentGradient, symbol: "clock.fill")
                 }
             }
             NavigationLink(value: LibraryRoute.imported) {
@@ -141,6 +165,23 @@ struct LibraryView: View {
                     subtitle: "Archivos · \(Theme.songs(library.tracks.count))",
                     pinned: false) {
                     GradientTile(gradient: Theme.importedGradient, symbol: "square.and.arrow.down.fill")
+                }
+            }
+            NavigationLink(value: LibraryRoute.radio) {
+                row(title: "Radio en directo", subtitle: "Emisoras de todo el mundo", pinned: false) {
+                    GradientTile(gradient: Theme.radioGradient, symbol: "antenna.radiowaves.left.and.right")
+                }
+            }
+            NavigationLink(value: LibraryRoute.stats) {
+                row(title: "Tus estadísticas", subtitle: "Minutos, canciones y artistas", pinned: false) {
+                    GradientTile(gradient: Theme.statsGradient, symbol: "chart.bar.fill")
+                }
+            }
+            if !user.hidden.isEmpty {
+                NavigationLink(value: LibraryRoute.hidden) {
+                    row(title: "Canciones ocultas", subtitle: Theme.songs(user.hidden.count), pinned: false) {
+                        GradientTile(gradient: Theme.hiddenGradient, symbol: "eye.slash.fill")
+                    }
                 }
             }
             NavigationLink(value: LibraryRoute.spotify) {
@@ -158,6 +199,34 @@ struct LibraryView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
+    }
+
+    private func playlistRow(_ list: Playlist) -> some View {
+        NavigationLink(value: LibraryRoute.playlist(list.id)) {
+            row(title: list.name,
+                subtitle: "Playlist · \(Theme.songs(list.items.count))",
+                pinned: list.pinned) {
+                PlaylistCover(playlist: list)
+            }
+        }
+        .contextMenu {
+            Button { player.play(list.items, from: list.name) } label: {
+                Label("Reproducir", systemImage: "play.fill")
+            }
+            .disabled(list.items.isEmpty)
+            Button { user.togglePin(list.id) } label: {
+                Label(list.pinned ? "Desfijar" : "Fijar", systemImage: list.pinned ? "pin.slash" : "pin")
+            }
+            Button {
+                Prompt.text(title: "Renombrar playlist", placeholder: "Nombre", initial: list.name, action: "Guardar") {
+                    user.rename(list.id, to: $0)
+                }
+            } label: { Label("Renombrar", systemImage: "pencil") }
+            Button(role: .destructive) {
+                Prompt.confirm(title: "¿Eliminar «\(list.name)»?", message: "Se borrará la playlist (no las canciones).",
+                               action: "Eliminar") { user.deletePlaylist(list.id) }
+            } label: { Label("Eliminar", systemImage: "trash") }
+        }
     }
 
     private func row<Art: View>(title: String, subtitle: String, pinned: Bool,
@@ -188,55 +257,57 @@ struct LibraryView: View {
 
     // MARK: - Listas filtradas
 
-    private var likedList: some View {
+    private var playlistsList: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if youtube.liked.isEmpty {
-                emptyText("Toca ··· en una canción de YouTube y elige «Añadir a Me gusta».")
-            }
-            ForEach(Array(youtube.liked.enumerated()), id: \.element.id) { i, song in
-                SongRow(song: song,
-                        isCurrent: router.active == .youtube && youtube.current?.id == song.id,
-                        isPlaying: youtube.isPlaying) {
-                    youtube.play(youtube.liked, startAt: i, from: "Canciones que te gustan")
+            Button {
+                Prompt.newPlaylist { list in path.append(LibraryRoute.playlist(list.id)) }
+            } label: {
+                row(title: "Nueva playlist", subtitle: "Mezcla iPhone, YouTube, SoundCloud y radio", pinned: false) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 4).fill(Theme.surface)
+                        Image(systemName: "plus").font(.title.weight(.semibold)).foregroundStyle(.white)
+                    }
                 }
             }
+            ForEach(sortedPlaylists) { list in
+                playlistRow(list)
+            }
         }
+        .buttonStyle(.plain)
         .padding(.horizontal, 16)
     }
 
     @ViewBuilder
-    private func songsList(_ tracks: [Track], title: String, allowsDelete: Bool) -> some View {
-        if !allowsDelete && library.deviceAccess != .authorized {
+    private func songsList(_ tracks: [Track], title: String, imported: Bool) -> some View {
+        if !imported && library.deviceAccess != .authorized {
             AccessCard()
         }
-        VStack(alignment: .leading, spacing: 4) {
-            if tracks.isEmpty {
-                emptyText(allowsDelete
+        let items = MediaItem.list(tracks)
+        LazyVStack(alignment: .leading, spacing: 4) {
+            if items.isEmpty {
+                emptyText(imported
                           ? "Pulsa + para importar MP3, M4A, FLAC, WAV… desde Archivos, iCloud Drive o una memoria USB."
                           : "No hay canciones en la app Música de este iPhone.")
             } else {
                 HStack(spacing: 14) {
-                    Text(Theme.songs(tracks.count))
+                    Text(Theme.songs(items.count))
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondaryText)
                     Spacer()
-                    Button { local.play(queue: tracks.shuffled(), startAt: 0, from: title) } label: {
+                    Button { player.play(items, from: title, shuffled: true) } label: {
                         Image(systemName: "shuffle").font(.title3).foregroundStyle(.white)
                     }
                     PlayCircleButton(isPlaying: false, size: 46) {
-                        local.play(queue: tracks, startAt: 0, from: title)
+                        player.play(items, from: title, shuffled: false)
                     }
                 }
                 .buttonStyle(.plain)
                 .padding(.bottom, 6)
             }
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
-                TrackRow(track: track,
-                         isCurrent: router.active == .local && local.current == track,
-                         isPlaying: local.isPlaying) {
-                    local.play(queue: tracks, startAt: i, from: title)
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                ItemRow(item: item) {
+                    player.play(items, startAt: i, from: title)
                 }
-                .deletable(allowsDelete) { library.delete(track) }
             }
         }
         .padding(.horizontal, 16)
@@ -269,7 +340,7 @@ struct LibraryView: View {
     }
 
     private var artistsList: some View {
-        VStack(spacing: 4) {
+        LazyVStack(spacing: 4) {
             ForEach(library.artists) { artist in
                 NavigationLink(value: LibraryRoute.group(artist)) {
                     HStack(spacing: 12) {

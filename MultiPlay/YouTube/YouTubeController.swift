@@ -10,9 +10,9 @@ struct YouTubeFavorite: Codable, Identifiable, Hashable {
 
 /// Motor de YouTube: un único WKWebView (m.youtube.com) con bloqueo de anuncios.
 ///
-/// Dos formas de uso:
-/// - **Cola nativa**: buscas y eliges canciones en la interfaz de la app; el WebView,
-///   oculto, solo hace de reproductor (`loadVideoById`, sin recargar la página).
+/// - **Reproductor de la app**: el Player le pide canciones; el WebView, oculto, cambia de
+///   vídeo con `loadVideoById` sin recargar la página. Al abrir la app se deja precargado
+///   (en pausa y en silencio) para que la primera canción empiece al momento.
 /// - **Navegador**: la pestaña YouTube muestra la web completa.
 final class YouTubeController: NSObject, ObservableObject {
     static let shared = YouTubeController()
@@ -27,8 +27,10 @@ final class YouTubeController: NSObject, ObservableObject {
     let webView: WKWebView
     private let contentController: WKUserContentController
     private var ruleList: WKContentRuleList?
+    private var isReady = false
+    private var pendingWhenReady: [() -> Void] = []
 
-    // MARK: Estado de reproducción
+    // MARK: Vídeo abierto en el navegador
     @Published private(set) var title = ""
     @Published private(set) var artist = ""
     @Published private(set) var artwork: UIImage?
@@ -36,20 +38,8 @@ final class YouTubeController: NSObject, ObservableObject {
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var adShowing = false
-    /// Esperando a que YouTube empiece a sonar.
-    @Published private(set) var isBuffering = false
-    /// Explicación si YouTube no consigue reproducir la canción.
-    @Published private(set) var playbackError: String?
 
-    // MARK: Cola nativa y colecciones
-    @Published private(set) var current: YouTubeSong?
-    @Published private(set) var queue: [YouTubeSong] = []
-    @Published private(set) var queueIndex = 0
-    @Published private(set) var queueTitle = ""
-    @Published private(set) var liked: [YouTubeSong] = []
-    @Published private(set) var recent: [YouTubeSong] = []
-
-    // MARK: Navegador
+    // MARK: Navegador y bloqueador
     @Published private(set) var canGoBack = false
     @Published private(set) var isLoading = false
     @Published private(set) var loadError: String?
@@ -60,6 +50,23 @@ final class YouTubeController: NSObject, ObservableObject {
     /// Anuncios eliminados o saltados en esta sesión.
     @Published private(set) var adsBlocked = 0
 
+    // MARK: Reproductor de la app
+    /// videoId que el Player quiere sonando (nil = la página es del navegador).
+    private(set) var nativeID: String?
+    private var nativeItem: MediaItem?
+    private var awaitingStart = false
+    private var holdActive = false
+    private var scriptsHold = false
+    private var requestedAt = Date.distantPast
+    private var endedHandledFor: String?
+    private var errorReported = false
+    private var rateAppliedFor: String?
+    private var webEQPending = true
+    private var videoLayout = false
+    private var eqSilenceHandled = Date.distantPast
+
+    private var pageVideoID = ""
+    private var pagePlaying = false
     private var artworkURL: String?
     private var lastPublish = Date.distantPast
     private var autoplayUntil = Date.distantPast
@@ -67,14 +74,21 @@ final class YouTubeController: NSObject, ObservableObject {
     private var lastPageBlocked = 0
     private var wasPlayingBeforeBackground = false
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
-    private var requestedAt = Date.distantPast
-    private var pageVideoID = ""
-    private var endedHandledFor: String?
-    private var consecutiveErrors = 0
 
     private static let playScript = """
     (function(){var p=document.getElementById('movie_player');if(p&&p.playVideo){p.playVideo();}\
-    var v=document.querySelector('video');if(v&&v.paused){var r=v.play();if(r&&r.catch){r.catch(function(){});}}})()
+    var v=document.querySelector('video');if(v&&v.paused){var r=v.play();if(r&&r.catch){r.catch(function(){});}}})();
+    """
+    private static let pauseScript = """
+    (function(){window.__mpUserPause=Date.now();var p=document.getElementById('movie_player');\
+    if(p&&p.pauseVideo){p.pauseVideo();}var v=document.querySelector('video');if(v){v.pause();}})();
+    """
+    private static let releaseHold = """
+    (function(){window.__mpHold=false;var v=document.querySelector('video');if(v&&!v.__mpAd){v.muted=false;}})();
+    """
+    private static let holdPause = """
+    (function(){var v=document.querySelector('video');if(v){v.muted=true;v.pause();}\
+    var p=document.getElementById('movie_player');if(p&&p.pauseVideo){p.pauseVideo();}})();
     """
 
     private override init() {
@@ -95,10 +109,8 @@ final class YouTubeController: NSObject, ObservableObject {
         webView.allowsBackForwardNavigationGestures = true
         webView.isOpaque = false
         webView.backgroundColor = .black
+        webView.scrollView.backgroundColor = .black
         super.init()
-
-        liked = Self.loadSongs("ytLiked")
-        recent = Self.loadSongs("ytRecent")
 
         ucc.add(WeakScriptHandler(self), name: "mp")
         webView.navigationDelegate = self
@@ -111,7 +123,7 @@ final class YouTubeController: NSObject, ObservableObject {
             }
         ]
         loadFavorites()
-        installScripts()
+        installScripts(hold: false)
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(appWillResignActive),
@@ -120,10 +132,8 @@ final class YouTubeController: NSObject, ObservableObject {
                        name: UIApplication.didEnterBackgroundNotification, object: nil)
         nc.addObserver(self, selector: #selector(appDidBecomeActive),
                        name: UIApplication.didBecomeActiveNotification, object: nil)
-        nc.addObserver(self, selector: #selector(routeChanged(_:)),
-                       name: AVAudioSession.routeChangeNotification, object: nil)
 
-        // Compila el bloqueador antes de cargar la primera página.
+        // El bloqueador se compila antes de cargar la primera página.
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: AdBlockRules.identifier,
                                                                 encodedContentRuleList: AdBlockRules.json) { [weak self] list, error in
             DispatchQueue.main.async {
@@ -134,9 +144,16 @@ final class YouTubeController: NSObject, ObservableObject {
                     print("Error compilando el bloqueador:", error ?? "desconocido")
                 }
                 self.applyRuleList()
-                if self.webView.url == nil { self.load(.youtube) }
+                self.isReady = true
+                let pending = self.pendingWhenReady
+                self.pendingWhenReady = []
+                pending.forEach { $0() }
             }
         }
+    }
+
+    private func whenReady(_ block: @escaping () -> Void) {
+        if isReady { block() } else { pendingWhenReady.append(block) }
     }
 
     // MARK: - Ajustes del bloqueador
@@ -145,14 +162,14 @@ final class YouTubeController: NSObject, ObservableObject {
         blockerEnabled = on
         UserDefaults.standard.set(on, forKey: "ytBlocker")
         applyRuleList()
-        installScripts()
+        installScripts(hold: false)
         webView.reload()
     }
 
     func setAggressive(_ on: Bool) {
         aggressiveMode = on
         UserDefaults.standard.set(on, forKey: "ytAggressive2")
-        installScripts()
+        installScripts(hold: false)
         webView.reload()
     }
 
@@ -162,9 +179,10 @@ final class YouTubeController: NSObject, ObservableObject {
         blockerActive = blockerEnabled && ruleList != nil
     }
 
-    private func installScripts() {
+    private func installScripts(hold: Bool) {
+        scriptsHold = hold
         contentController.removeAllUserScripts()
-        contentController.addUserScript(WKUserScript(source: YouTubeScripts.flag(blocking: blockerEnabled),
+        contentController.addUserScript(WKUserScript(source: YouTubeScripts.flag(blocking: blockerEnabled, hold: hold),
                                                      injectionTime: .atDocumentStart, forMainFrameOnly: true))
         contentController.addUserScript(WKUserScript(source: YouTubeScripts.core,
                                                      injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -176,151 +194,163 @@ final class YouTubeController: NSObject, ObservableObject {
                                                      injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     }
 
-    // MARK: - Cola nativa
+    // MARK: - Reproductor de la app
 
-    /// Reproduce una lista de canciones empezando por `index`.
-    func play(_ songs: [YouTubeSong], startAt index: Int, from source: String) {
-        guard songs.indices.contains(index) else { return }
-        queue = songs
-        queueIndex = index
-        queueTitle = source
-        consecutiveErrors = 0
-        start(songs[index])
-    }
-
-    /// Añade una canción justo después de la actual.
-    func playNext(_ song: YouTubeSong) {
-        guard current != nil, !queue.isEmpty else {
-            play([song], startAt: 0, from: "YouTube")
+    func loadSong(_ item: MediaItem, autoplay: Bool, startAt: Double) {
+        let id = item.ref
+        guard YouTubeSearch.isValidID(id) else {
+            Player.shared.backendFailed(.youtube, id: item.id, message: "Vídeo de YouTube no válido.")
             return
         }
-        queue.insert(song, at: min(queueIndex + 1, queue.count))
-    }
-
-    func jump(to index: Int) {
-        guard queue.indices.contains(index) else { return }
-        queueIndex = index
-        start(queue[index])
-    }
-
-    private func start(_ song: YouTubeSong) {
-        current = song
-        title = song.title
-        artist = song.artist
-        duration = song.duration
-        currentTime = 0
-        isPlaying = false
-        adShowing = false
-        isBuffering = true
-        playbackError = nil
-        endedHandledFor = nil
+        nativeID = id
+        nativeItem = item
         requestedAt = Date()
-        if artworkURL != song.thumbnail {
-            artwork = nil
-            artworkURL = song.thumbnail
-            fetchArtwork(song.thumbnail)
-        }
-        addRecent(song)
-        AudioRouter.shared.activate(.youtube)
-        publishNowPlaying()
-        keepAliveInBackground()
+        endedHandledFor = nil
+        errorReported = false
+        rateAppliedFor = nil
+        awaitingStart = autoplay
+        holdActive = !autoplay
+        let start = max(0, Int(startAt))
+        let method = autoplay ? "loadVideoById" : "cueVideoById"
+        let release = autoplay ? Self.releaseHold : ""
+        let playNow = autoplay ? "p.playVideo();" : ""
 
-        // Si ya hay un reproductor cargado se cambia de canción sin recargar la página:
-        // es más rápido y sigue funcionando con la pantalla bloqueada.
-        let id = song.id
-        let script = "(function(){var p=document.getElementById('movie_player');" +
-            "if(p&&p.loadVideoById&&location.pathname==='/watch'){p.loadVideoById('\(id)');return 'ok';}return 'no';})()"
-        webView.evaluateJavaScript(script) { [weak self] result, _ in
-            guard let self, self.current?.id == id else { return }
-            if (result as? String) != "ok" { self.loadWatchPage(id) }
+        whenReady { [weak self] in
+            guard let self, self.nativeID == id else { return }
+            // Si ya hay un reproductor cargado se cambia de canción sin recargar la página.
+            let script = """
+            (function(){\(release)var p=document.getElementById('movie_player');\
+            if(!p||location.pathname!=='/watch'||!p.\(method))return 'no';\
+            var cur='';try{cur=p.getVideoData().video_id;}catch(e){}\
+            if(cur==='\(id)'&&p.seekTo){if(\(start)>0){p.seekTo(\(start),true);}\(playNow)return 'ok';}\
+            p.\(method)({videoId:'\(id)',startSeconds:\(start)});return 'ok';})()
+            """
+            self.webView.evaluateJavaScript(script) { [weak self] result, _ in
+                guard let self, self.nativeID == id else { return }
+                guard (result as? String) != "ok" else { return }
+                // La página de ese vídeo aún está cargando: se arrancará al terminar.
+                if self.webView.isLoading, self.webView.url?.absoluteString.contains("v=\(id)") == true {
+                    if autoplay { self.autoplayUntil = Date().addingTimeInterval(25) }
+                    return
+                }
+                self.loadWatchPage(id, hold: !autoplay, start: start)
+            }
         }
-        watchdog(id)
+        if autoplay { watchdog(id) }
     }
 
-    private func loadWatchPage(_ id: String) {
-        guard YouTubeSearch.isValidID(id), let url = URL(string: "https://m.youtube.com/watch?v=\(id)") else { return }
-        autoplayUntil = Date().addingTimeInterval(25)
-        loadError = nil
-        webView.load(URLRequest(url: url))
+    /// Deja el reproductor preparado (en pausa y en silencio) para arrancar al instante.
+    func prewarm(videoID id: String, startAt: Double) {
+        guard YouTubeSearch.isValidID(id), AudioRouter.shared.active != .browser else { return }
+        whenReady { [weak self] in
+            guard let self else { return }
+            if self.webView.url?.path == "/watch" || self.webView.isLoading { return }
+            if let want = self.nativeID, want != id { return }
+            self.holdActive = true
+            self.loadWatchPage(id, hold: true, start: Int(startAt))
+        }
+    }
+
+    func stopBackend() {
+        guard nativeID != nil else { return }
+        js(Self.pauseScript)
+        nativeID = nil
+        nativeItem = nil
+        awaitingStart = false
+        holdActive = false
+    }
+
+    func pauseBackend() {
+        awaitingStart = false
+        js(Self.pauseScript)
+    }
+
+    func resumeBackend() {
+        guard let id = nativeID, let item = nativeItem else { return }
+        holdActive = false
+        if pageVideoID != id {
+            loadSong(item, autoplay: true, startAt: Player.shared.elapsed)
+            return
+        }
+        js(Self.releaseHold + Self.playScript)
+    }
+
+    func seekBackend(to s: Double) {
+        guard s.isFinite else { return }
+        js("(function(){var p=document.getElementById('movie_player');if(p&&p.seekTo){p.seekTo(\(s),true);}" +
+           "else{var v=document.querySelector('video');if(v){v.currentTime=\(s);}}})();")
+    }
+
+    /// Velocidad de reproducción (la elegida en Sonido).
+    func applyRate() {
+        guard nativeID != nil else { return }
+        let r = AudioEffects.shared.speed
+        js("(function(){var r=\(r);var p=document.getElementById('movie_player');" +
+           "if(p&&p.setPlaybackRate){try{p.setPlaybackRate(r);}catch(e){}}" +
+           "var v=document.querySelector('video');if(v&&!v.__mpAd){v.playbackRate=r;}})();")
+    }
+
+    /// Ecualizador dentro de la página (experimental, Web Audio).
+    func applyWebEQ() {
+        let cfg = AudioEffects.shared.webSettingsJSON ?? "null"
+        js("window.__mpEQ ? window.__mpEQ(\(cfg)) : 'none';")
+    }
+
+    /// Modo vídeo: la página muestra solo el reproductor, a pantalla completa.
+    func setVideoLayout(_ on: Bool) {
+        videoLayout = on
+        js("document.documentElement.classList.toggle('mp-video', \(on));")
+    }
+
+    /// El usuario toca la página (pestaña YouTube o modo vídeo): deja de estar "en espera".
+    func releaseHoldForUser() {
+        guard holdActive else { return }
+        holdActive = false
+        if nativeID != nil && !Player.shared.isPlaying {
+            // Canción precargada que aún no se ha pedido: la página pasa a ser del navegador.
+            nativeID = nil
+            nativeItem = nil
+            awaitingStart = false
+        }
+        js("window.__mpHold=false;")
+    }
+
+    private func loadWatchPage(_ id: String, hold: Bool, start: Int) {
+        guard YouTubeSearch.isValidID(id) else { return }
+        var s = "https://m.youtube.com/watch?v=\(id)"
+        if start > 0 { s += "&t=\(start)s" }
+        guard let url = URL(string: s) else { return }
+        whenReady { [weak self] in
+            guard let self else { return }
+            if self.scriptsHold != hold { self.installScripts(hold: hold) }
+            self.autoplayUntil = hold ? .distantPast : Date().addingTimeInterval(25)
+            self.loadError = nil
+            self.webEQPending = true
+            self.webView.load(URLRequest(url: url))
+        }
     }
 
     /// Si YouTube no arranca, se insiste y, al final, se explica qué pasa.
     private func watchdog(_ id: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
-            guard let self, self.current?.id == id, self.isBuffering, !self.isPlaying,
-                  self.pageVideoID == id else { return }
-            self.js(Self.playScript)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, self.nativeID == id, self.awaitingStart, self.pageVideoID == id else { return }
+            self.js(Self.releaseHold + Self.playScript)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
-            guard let self, self.current?.id == id, self.isBuffering, !self.isPlaying else { return }
-            if self.pageVideoID == id { self.js(Self.playScript) } else { self.loadWatchPage(id) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            guard let self, self.nativeID == id, self.awaitingStart else { return }
+            if self.pageVideoID == id {
+                self.js(Self.releaseHold + Self.playScript)
+            } else {
+                self.loadWatchPage(id, hold: false, start: 0)
+            }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 28) { [weak self] in
-            guard let self, self.current?.id == id, self.isBuffering, !self.isPlaying else { return }
-            self.isBuffering = false
-            self.playbackError = "YouTube no empezó a reproducir. Prueba otra canción o abre la pestaña YouTube para ver qué ocurre."
+        DispatchQueue.main.asyncAfter(deadline: .now() + 24) { [weak self] in
+            guard let self, self.nativeID == id, self.awaitingStart, let item = self.nativeItem else { return }
+            self.awaitingStart = false
+            self.errorReported = true
+            Player.shared.backendFailed(.youtube, id: item.id,
+                                        message: "YouTube no empezó a reproducir. Comprueba la conexión o prueba otra canción.")
         }
-    }
-
-    private func advance(auto: Bool) {
-        guard current != nil, !queue.isEmpty else { return }
-        let router = AudioRouter.shared
-        if auto && router.repeatMode == .one {
-            start(queue[min(queueIndex, queue.count - 1)])
-            return
-        }
-        if router.shuffle && queue.count > 1 {
-            var n = Int.random(in: 0..<queue.count)
-            if n == queueIndex { n = (n + 1) % queue.count }
-            queueIndex = n
-        } else if queueIndex + 1 < queue.count {
-            queueIndex += 1
-        } else if router.repeatMode == .all {
-            queueIndex = 0
-        } else {
-            return   // fin de la cola: YouTube continúa con su reproducción automática
-        }
-        start(queue[queueIndex])
-    }
-
-    var upNext: [YouTubeSong] {
-        guard current != nil, queueIndex + 1 < queue.count else { return [] }
-        return Array(queue[(queueIndex + 1)...])
-    }
-
-    // MARK: - Me gusta y recientes
-
-    func isLiked(_ song: YouTubeSong) -> Bool { liked.contains { $0.id == song.id } }
-
-    func toggleLike(_ song: YouTubeSong) {
-        if let i = liked.firstIndex(where: { $0.id == song.id }) {
-            liked.remove(at: i)
-        } else {
-            liked.insert(song, at: 0)
-        }
-        Self.saveSongs(liked, key: "ytLiked")
-    }
-
-    func removeRecent(_ song: YouTubeSong) {
-        recent.removeAll { $0.id == song.id }
-        Self.saveSongs(recent, key: "ytRecent")
-    }
-
-    private func addRecent(_ song: YouTubeSong) {
-        recent.removeAll { $0.id == song.id }
-        recent.insert(song, at: 0)
-        if recent.count > 40 { recent.removeLast(recent.count - 40) }
-        Self.saveSongs(recent, key: "ytRecent")
-    }
-
-    private static func saveSongs(_ list: [YouTubeSong], key: String) {
-        UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: key)
-    }
-
-    private static func loadSongs(_ key: String) -> [YouTubeSong] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let list = try? JSONDecoder().decode([YouTubeSong].self, from: data) else { return [] }
-        return list
     }
 
     // MARK: - Navegador
@@ -329,78 +359,54 @@ final class YouTubeController: NSObject, ObservableObject {
 
     func load(urlString: String, autoplay: Bool = false) {
         guard let url = URL(string: urlString) else { return }
-        leaveNativeMode()
-        if autoplay {
-            autoplayUntil = Date().addingTimeInterval(25)
-            AudioRouter.shared.activate(.youtube)
+        if nativeID != nil {
+            nativeID = nil
+            nativeItem = nil
+            awaitingStart = false
+            AudioRouter.shared.activate(.browser)
         }
-        loadError = nil
-        webView.load(URLRequest(url: url))
+        holdActive = false
+        whenReady { [weak self] in
+            guard let self else { return }
+            if self.scriptsHold { self.installScripts(hold: false) }
+            if autoplay {
+                self.autoplayUntil = Date().addingTimeInterval(25)
+                AudioRouter.shared.activate(.browser)
+            }
+            self.loadError = nil
+            self.webView.load(URLRequest(url: url))
+        }
+    }
+
+    /// La pestaña YouTube se abre por primera vez.
+    func loadHomeIfNeeded() {
+        whenReady { [weak self] in
+            guard let self, self.webView.url == nil, !self.webView.isLoading,
+                  let url = URL(string: Home.youtube.rawValue) else { return }
+            self.webView.load(URLRequest(url: url))
+        }
     }
 
     func goBack() { webView.goBack() }
 
     func reload() {
         loadError = nil
-        if webView.url == nil { load(.youtube) } else { webView.reload() }
+        if webView.url == nil { loadHomeIfNeeded() } else { webView.reload() }
     }
 
-    private func leaveNativeMode() {
-        current = nil
-        queue = []
-        queueIndex = 0
-        queueTitle = ""
-        isBuffering = false
-        playbackError = nil
+    func pauseBrowserVideo() {
+        guard nativeID == nil, pagePlaying else { return }
+        js(Self.pauseScript)
     }
 
-    // MARK: - Controles
+    func browserPlay() { js(Self.releaseHold + Self.playScript) }
+    func browserPause() { js(Self.pauseScript) }
+    func browserNext() { js("window.__mpAction && window.__mpAction('nexttrack');") }
+    func browserPrevious() { js("window.__mpAction && window.__mpAction('previoustrack');") }
 
-    func play() {
-        // La página tiene otro vídeo (se recargó o se navegó): se vuelve a cargar la canción.
-        if let song = current, !isBuffering, pageVideoID != song.id {
-            start(song)
-            return
-        }
-        AudioRouter.shared.activate(.youtube)
-        playbackError = nil
-        js(Self.playScript)
-    }
-
-    func pause() {
-        wasPlayingBeforeBackground = false
-        isBuffering = false
-        js("window.__mpUserPause=Date.now();var p=document.getElementById('movie_player');if(p&&p.pauseVideo){p.pauseVideo();}" +
-           "var v=document.querySelector('video');if(v){v.pause();}")
-    }
-
-    func togglePlayPause() { isPlaying ? pause() : play() }
-
-    func next() {
-        if current != nil && !queue.isEmpty {
-            advance(auto: false)
-        } else {
-            js("window.__mpAction && window.__mpAction('nexttrack')")
-        }
-    }
-
-    func previous() {
-        if current != nil && !queue.isEmpty {
-            if currentTime > 3 || queueIndex == 0 {
-                seek(to: 0)
-            } else {
-                queueIndex -= 1
-                start(queue[queueIndex])
-            }
-        } else {
-            js("window.__mpAction && window.__mpAction('previoustrack')")
-        }
-    }
-
-    func seek(to s: Double) {
+    func browserSeek(to s: Double) {
         guard s.isFinite else { return }
-        js("(function(){var p=document.getElementById('movie_player');if(p&&p.seekTo){p.seekTo(\(s),true);}" +
-           "else{var v=document.querySelector('video');if(v){v.currentTime=\(s);}}})()")
+        js("(function(){var v=document.querySelector('video');if(v){v.currentTime=\(s);}})();")
         currentTime = s
     }
 
@@ -416,11 +422,23 @@ final class YouTubeController: NSObject, ObservableObject {
         guard !favorites.contains(where: { $0.url == url }) else { return }
         favorites.insert(YouTubeFavorite(title: name, url: url), at: 0)
         saveFavorites()
+        AppState.shared.toast("Guardado en favoritos del navegador")
     }
 
     func removeFavorites(at offsets: IndexSet) {
         favorites.remove(atOffsets: offsets)
         saveFavorites()
+    }
+
+    /// Lo que se ve en el navegador, como canción (para añadirlo a una playlist).
+    var browserItem: MediaItem? {
+        guard let url = webView.url, url.path == "/watch",
+              let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "v" })?.value,
+              YouTubeSearch.isValidID(id) else { return nil }
+        let name = title.isEmpty ? (webView.title ?? "Vídeo de YouTube") : title
+        return MediaItem(kind: .youtube, ref: id, title: name, artist: artist,
+                         duration: duration, artwork: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg")
     }
 
     private func loadFavorites() {
@@ -440,10 +458,13 @@ final class YouTubeController: NSObject, ObservableObject {
         let vid = body["vid"] as? String ?? ""
         let ended = body["ended"] as? Bool ?? false
         let pageError = (body["error"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let wasPlaying = isPlaying
-        let oldTitle = title
+        let t = body["currentTime"] as? Double ?? 0
+        let d = body["duration"] as? Double ?? 0
+        let ad = body["ad"] as? Bool ?? false
+        let userTouched = body["gesture"] as? Bool ?? false
         pageVideoID = vid
-        adShowing = body["ad"] as? Bool ?? false
+        pagePlaying = playing
+        if ad != adShowing { adShowing = ad }
 
         // Contador de anuncios: el valor de la página se reinicia al cargar otra página.
         let pageBlocked = body["blocked"] as? Int ?? 0
@@ -453,71 +474,98 @@ final class YouTubeController: NSObject, ObservableObject {
             lastPageBlocked = pageBlocked
         }
 
-        // Si el usuario abre otro vídeo en el navegador, se abandona la cola nativa.
-        if let song = current, !vid.isEmpty, vid != song.id, playing,
-           Date().timeIntervalSince(requestedAt) > 8 {
-            leaveNativeMode()
+        if body["eqSilent"] as? Bool == true { handleEQSilence(at: t) }
+        if holdActive && body["hold"] as? Bool == false { holdActive = false }
+
+        // Reproductor precargado: no debe sonar hasta que se pida.
+        if holdActive {
+            if playing { js(Self.holdPause) }
+            return
         }
 
-        if let song = current {
-            let onSong = vid == song.id
-            isPlaying = playing && onSong
-            if onSong {
-                currentTime = body["currentTime"] as? Double ?? 0
-                let d = body["duration"] as? Double ?? 0
-                if d > 0 && !adShowing { duration = d }
-                if playing && !adShowing {
-                    isBuffering = false
-                    playbackError = nil
-                    consecutiveErrors = 0
-                    autoplayUntil = .distantPast
-                    endBackgroundTask()
+        if let want = nativeID, let item = nativeItem {
+            if vid == want {
+                Player.shared.backendTime(.youtube, id: item.id, elapsed: t, duration: ad ? 0 : d)
+                if playing && !ad {
+                    awaitingStart = false
+                    applyPerVideoSettings(want)
                 }
-                if ended && !adShowing && endedHandledFor != song.id {
-                    endedHandledFor = song.id
-                    keepAliveInBackground()
-                    advance(auto: true)
+                Player.shared.backendState(.youtube, id: item.id, playing: playing && !ad,
+                                           buffering: awaitingStart || ad)
+                if ended && !ad && endedHandledFor != want {
+                    endedHandledFor = want
+                    Player.shared.backendFinished(.youtube, id: item.id)
                     return
                 }
-            }
-            if !pageError.isEmpty, onSong || isBuffering, playbackError == nil {
-                isBuffering = false
-                playbackError = "YouTube: \(pageError)"
-                consecutiveErrors += 1
-                // Canción no disponible: pasa a la siguiente (sin entrar en bucle si fallan todas).
-                if consecutiveErrors < 3 && queueIndex + 1 < queue.count {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-                        guard let self, self.current?.id == song.id else { return }
-                        self.advance(auto: false)
-                    }
+                if !pageError.isEmpty && !errorReported {
+                    errorReported = true
+                    awaitingStart = false
+                    Player.shared.backendFailed(.youtube, id: item.id, message: "YouTube: \(pageError)")
                 }
+            } else if playing && !vid.isEmpty && !awaitingStart {
+                if userTouched {
+                    // El usuario abrió otro vídeo en la página: pasa a modo navegador.
+                    nativeID = nil
+                    nativeItem = nil
+                    AudioRouter.shared.activate(.browser)
+                } else {
+                    // Reproducción automática de YouTube: la cola la decide la app.
+                    js(Self.pauseScript)
+                }
+            } else if !pageError.isEmpty && awaitingStart && !errorReported,
+                      Date().timeIntervalSince(requestedAt) > 3 {
+                errorReported = true
+                awaitingStart = false
+                Player.shared.backendFailed(.youtube, id: item.id, message: "YouTube: \(pageError)")
             }
-        } else {
-            // Modo navegador: los datos salen de la página.
-            title = body["title"] as? String ?? ""
-            artist = body["artist"] as? String ?? ""
-            currentTime = body["currentTime"] as? Double ?? 0
-            duration = body["duration"] as? Double ?? 0
-            isPlaying = playing
-            if let art = body["artwork"] as? String, !art.isEmpty, art != artworkURL {
-                artworkURL = art
-                fetchArtwork(art)
-            }
+            return
         }
 
-        if isPlaying {
-            autoplayUntil = .distantPast
-            if !wasPlaying { AudioRouter.shared.activate(.youtube) }
+        // Modo navegador: los datos salen de la página.
+        let wasPlaying = isPlaying
+        let oldTitle = title
+        title = body["title"] as? String ?? ""
+        artist = body["artist"] as? String ?? ""
+        currentTime = t
+        duration = d
+        isPlaying = playing
+        if let art = body["artwork"] as? String, !art.isEmpty, art != artworkURL {
+            artworkURL = art
+            fetchArtwork(art)
         }
-        if isPlaying != wasPlaying || title != oldTitle || Date().timeIntervalSince(lastPublish) > 5 {
-            publishNowPlaying()
+        if playing && !wasPlaying { AudioRouter.shared.activate(.browser) }
+        if AudioRouter.shared.active == .browser,
+           isPlaying != wasPlaying || title != oldTitle || Date().timeIntervalSince(lastPublish) > 5 {
+            publishBrowserNowPlaying()
         }
     }
 
-    private func publishNowPlaying() {
-        guard AudioRouter.shared.active == .youtube, !adShowing, !title.isEmpty else { return }
+    private func applyPerVideoSettings(_ id: String) {
+        if rateAppliedFor != id {
+            rateAppliedFor = id
+            if AudioEffects.shared.speed != 1 { applyRate() }
+        }
+        if webEQPending {
+            webEQPending = false
+            applyWebEQ()
+        }
+    }
+
+    private func handleEQSilence(at t: Double) {
+        guard AudioEffects.shared.webEQ, Date().timeIntervalSince(eqSilenceHandled) > 30 else { return }
+        eqSilenceHandled = Date()
+        AudioEffects.shared.webEQ = false
+        AppState.shared.toast("El ecualizador no es compatible con este vídeo: se ha desactivado en YouTube")
+        if let id = nativeID {
+            awaitingStart = true
+            loadWatchPage(id, hold: false, start: Int(t))
+        }
+    }
+
+    private func publishBrowserNowPlaying() {
+        guard !adShowing, !title.isEmpty else { return }
         lastPublish = Date()
-        NowPlaying.publish(title: title, artist: artist, album: current?.album,
+        NowPlaying.publish(title: title, artist: artist, album: nil,
                            duration: duration, elapsed: currentTime,
                            isPlaying: isPlaying, artwork: artwork)
     }
@@ -529,7 +577,7 @@ final class YouTubeController: NSObject, ObservableObject {
             DispatchQueue.main.async {
                 guard let self, self.artworkURL == s else { return }
                 self.artwork = image
-                self.publishNowPlaying()
+                if AudioRouter.shared.active == .browser { self.publishBrowserNowPlaying() }
             }
         }.resume()
     }
@@ -537,40 +585,33 @@ final class YouTubeController: NSObject, ObservableObject {
     // MARK: - Segundo plano / pantalla bloqueada
 
     @objc private func appWillResignActive() {
-        wasPlayingBeforeBackground = isPlaying && AudioRouter.shared.active == .youtube
+        let engine = AudioRouter.shared.active
+        wasPlayingBeforeBackground = pagePlaying &&
+            ((engine == .player && nativeID != nil) || engine == .browser)
         js("window.__mpBackground = true;")
     }
 
     @objc private func appDidBecomeActive() {
         js("window.__mpBackground = false;")
+        endBackgroundTask()
     }
 
     /// iOS pausa los vídeos web al bloquear la pantalla: se reanudan varias veces
     /// durante los primeros segundos, con tiempo extra de ejecución en segundo plano.
     @objc private func appDidEnterBackground() {
         guard wasPlayingBeforeBackground else { return }
-        keepAliveInBackground(force: true)
+        endBackgroundTask()
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "YouTubeResume") { [weak self] in
+            self?.endBackgroundTask()
+        }
         for delay in [0.3, 0.9, 1.8, 3.0, 4.5] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, self.wasPlayingBeforeBackground, AudioRouter.shared.active == .youtube else { return }
+                guard let self, self.wasPlayingBeforeBackground else { return }
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.js(YouTubeScripts.resumeIfPaused)
             }
         }
-    }
-
-    /// Pide a iOS unos segundos extra para cambiar de canción con la pantalla bloqueada.
-    private func keepAliveInBackground(force: Bool = false) {
-        guard force || UIApplication.shared.applicationState == .background else { return }
-        endBackgroundTask()
-        let task = UIApplication.shared.beginBackgroundTask(withName: "YouTubePlayback") { [weak self] in
-            self?.endBackgroundTask()
-        }
-        backgroundTask = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
-            guard let self, self.backgroundTask == task else { return }
-            self.endBackgroundTask()
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in self?.endBackgroundTask() }
     }
 
     private func endBackgroundTask() {
@@ -579,35 +620,29 @@ final class YouTubeController: NSObject, ObservableObject {
         backgroundTask = .invalid
     }
 
-    /// Si se desconectan los auriculares o el coche, se pausa (no debe seguir por el altavoz).
-    @objc private func routeChanged(_ note: Notification) {
-        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
-              AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
-        DispatchQueue.main.async {
-            if AudioRouter.shared.active == .youtube { self.pause() }
-        }
-    }
-
     fileprivate func handleNavigationError(_ error: Error) {
         let ns = error as NSError
         // Cancelaciones normales, enlaces a la app de YouTube / App Store, etc.
         if ns.domain == NSURLErrorDomain && [NSURLErrorCancelled, NSURLErrorUnsupportedURL].contains(ns.code) { return }
         if ns.domain == "WebKitErrorDomain" && [101, 102, 204].contains(ns.code) { return }
         loadError = ns.localizedDescription
-        if current != nil && isBuffering {
-            isBuffering = false
-            playbackError = "Sin conexión con YouTube: \(ns.localizedDescription)"
+        if nativeID != nil && awaitingStart, let item = nativeItem {
+            awaitingStart = false
+            errorReported = true
+            Player.shared.backendFailed(.youtube, id: item.id,
+                                        message: "Sin conexión con YouTube: \(ns.localizedDescription)")
         }
     }
 
     fileprivate func pageFinishedLoading() {
         loadError = nil
+        if videoLayout { setVideoLayout(true) }
         guard Date() < autoplayUntil else { return }
         // Da tiempo al reproductor de YouTube a inicializarse y lo arranca.
-        for delay in [1.0, 2.5, 4.5] {
+        for delay in [0.6, 1.6, 3.0, 5.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                guard let self, Date() < self.autoplayUntil, !self.isPlaying else { return }
-                self.js(Self.playScript)
+                guard let self, Date() < self.autoplayUntil, !self.pagePlaying else { return }
+                self.js(Self.releaseHold + Self.playScript)
             }
         }
     }

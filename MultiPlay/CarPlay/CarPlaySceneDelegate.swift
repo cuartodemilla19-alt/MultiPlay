@@ -2,46 +2,52 @@ import CarPlay
 import Combine
 import UIKit
 
-/// Interfaz de CarPlay: pestañas Biblioteca, YouTube y Spotify + pantalla "Ahora suena".
+/// Interfaz de CarPlay: Para ti (Me gusta, recientes, iPhone), Playlists, Radio y Spotify,
+/// más la pantalla "Ahora suena" del sistema.
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private var interfaceController: CPInterfaceController?
     private var cancellables = Set<AnyCancellable>()
 
-    private let libraryTemplate = CPListTemplate(title: "Biblioteca", sections: [])
-    private let youtubeTemplate = CPListTemplate(title: "YouTube", sections: [])
+    private let homeTemplate = CPListTemplate(title: "Para ti", sections: [])
+    private let playlistsTemplate = CPListTemplate(title: "Playlists", sections: [])
+    private let radioTemplate = CPListTemplate(title: "Radio", sections: [])
     private let spotifyTemplate = CPListTemplate(title: "Spotify", sections: [])
+    private var popularRadios: [MediaItem] = []
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
                                   didConnect interfaceController: CPInterfaceController) {
         self.interfaceController = interfaceController
 
-        libraryTemplate.tabImage = UIImage(systemName: "music.note.list")
-        youtubeTemplate.tabImage = UIImage(systemName: "play.rectangle.fill")
+        homeTemplate.tabImage = UIImage(systemName: "house.fill")
+        playlistsTemplate.tabImage = UIImage(systemName: "music.note.list")
+        radioTemplate.tabImage = UIImage(systemName: "antenna.radiowaves.left.and.right")
         spotifyTemplate.tabImage = UIImage(systemName: "dot.radiowaves.left.and.right")
-        libraryTemplate.emptyViewTitleVariants = ["Sin canciones"]
-        libraryTemplate.emptyViewSubtitleVariants = ["Importa música desde la app en el iPhone"]
+        playlistsTemplate.emptyViewTitleVariants = ["Sin playlists"]
+        playlistsTemplate.emptyViewSubtitleVariants = ["Crea playlists en el iPhone"]
 
-        let tabs = CPTabBarTemplate(templates: [libraryTemplate, youtubeTemplate, spotifyTemplate])
+        let tabs = CPTabBarTemplate(templates: [homeTemplate, playlistsTemplate, radioTemplate, spotifyTemplate])
         interfaceController.setRootTemplate(tabs, animated: false, completion: nil)
 
+        let user = UserLibrary.shared
         let library = LibraryStore.shared
-        let local = LocalPlayer.shared
-        Publishers.Merge3(library.$tracks.map { _ in () },
-                          library.$deviceTracks.map { _ in () },
-                          local.$index.map { _ in () })
-            .debounce(for: .milliseconds(200), scheduler: RunLoop.main)
-            .sink { [weak self] in self?.refreshLibrary() }
-            .store(in: &cancellables)
-
-        let yt = YouTubeController.shared
-        Publishers.Merge5(yt.$favorites.map { _ in () },
-                          yt.$liked.map { _ in () },
-                          yt.$recent.map { _ in () },
-                          yt.$title.removeDuplicates().map { _ in () },
-                          yt.$isPlaying.removeDuplicates().map { _ in () })
-            .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
-            .sink { [weak self] in self?.refreshYouTube() }
-            .store(in: &cancellables)
+        let player = Player.shared
+        Publishers.MergeMany([
+            user.$liked.map { _ in () }.eraseToAnyPublisher(),
+            user.$recent.map { _ in () }.eraseToAnyPublisher(),
+            user.$playlists.map { _ in () }.eraseToAnyPublisher(),
+            library.$deviceTracks.map { _ in () }.eraseToAnyPublisher(),
+            library.$tracks.map { _ in () }.eraseToAnyPublisher(),
+            player.$index.map { _ in () }.eraseToAnyPublisher(),
+            player.$queue.map { _ in () }.eraseToAnyPublisher(),
+            YouTubeController.shared.$favorites.map { _ in () }.eraseToAnyPublisher()
+        ])
+        .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+        .sink { [weak self] in
+            self?.refreshHome()
+            self?.refreshPlaylists()
+            self?.refreshRadio()
+        }
+        .store(in: &cancellables)
 
         let sp = SpotifyController.shared
         Publishers.Merge3(sp.$isConnected.map { _ in () },
@@ -51,9 +57,18 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             .sink { [weak self] in self?.refreshSpotify() }
             .store(in: &cancellables)
 
-        refreshLibrary()
-        refreshYouTube()
+        refreshHome()
+        refreshPlaylists()
+        refreshRadio()
         refreshSpotify()
+
+        Task { [weak self] in
+            let radios = (try? await RadioBrowser.popular()) ?? []
+            await MainActor.run {
+                self?.popularRadios = radios
+                self?.refreshRadio()
+            }
+        }
     }
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
@@ -62,85 +77,123 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         self.interfaceController = nil
     }
 
-    // MARK: - Biblioteca
+    // MARK: - Para ti
 
-    private func refreshLibrary() {
-        let tracks = LibraryStore.shared.allTracks
-        let current = LocalPlayer.shared.current
-        let limit = CPListTemplate.maximumItemCount
+    private func refreshHome() {
+        let user = UserLibrary.shared
+        let tracks = MediaItem.list(LibraryStore.shared.allTracks)
 
-        let shuffle = item("Aleatorio", "\(tracks.count) canciones", "shuffle") { [weak self] in
-            guard !tracks.isEmpty else { return }
-            LocalPlayer.shared.play(queue: tracks.shuffled(), startAt: 0)
-            self?.showNowPlaying()
+        var quick: [CPListItem] = []
+        if !user.liked.isEmpty {
+            quick.append(item("Me gusta (aleatorio)", Theme.songs(user.liked.count), "heart.fill") { [weak self] in
+                Player.shared.play(user.liked, from: "Canciones que te gustan", shuffled: true)
+                self?.showNowPlaying()
+            })
+        }
+        if !tracks.isEmpty {
+            quick.append(item("Música del iPhone (aleatorio)", Theme.songs(tracks.count), "iphone") { [weak self] in
+                Player.shared.play(tracks, from: "Música del iPhone", shuffled: true)
+                self?.showNowPlaying()
+            })
+        }
+        if let current = Player.shared.current, !current.isLive {
+            quick.append(item("Radio de «\(current.title)»", "Canciones parecidas", "dot.radiowaves.left.and.right") { [weak self] in
+                Player.shared.startRadio(from: current)
+                self?.showNowPlaying()
+            })
         }
 
-        let rows: [CPListItem] = tracks.prefix(limit).enumerated().map { i, track in
-            let row = CPListItem(text: track.title, detailText: track.artist)
-            row.isPlaying = (track == current)
-            row.handler = { [weak self] _, done in
-                LocalPlayer.shared.play(queue: tracks, startAt: i)
+        var sections: [CPListSection] = []
+        if !quick.isEmpty { sections.append(CPListSection(items: quick)) }
+        if !user.recent.isEmpty {
+            sections.append(CPListSection(items: rows(user.recent, from: "Escuchado recientemente"),
+                                          header: "Recientes", sectionIndexTitle: nil))
+        }
+        if !user.liked.isEmpty {
+            sections.append(CPListSection(items: rows(user.liked, from: "Canciones que te gustan"),
+                                          header: "Me gusta", sectionIndexTitle: nil))
+        }
+        let favs = YouTubeController.shared.favorites.prefix(12).map { fav in
+            item(fav.title, "Navegador de YouTube", "star.fill") { [weak self] in
+                YouTubeController.shared.load(urlString: fav.url, autoplay: true)
                 self?.showNowPlaying()
+            }
+        }
+        if !favs.isEmpty {
+            sections.append(CPListSection(items: Array(favs), header: "Favoritos de YouTube", sectionIndexTitle: nil))
+        }
+        if sections.isEmpty {
+            let hint = CPListItem(text: "Aún no hay música",
+                                  detailText: "Busca canciones en el iPhone y márcalas con Me gusta")
+            sections.append(CPListSection(items: [hint]))
+        }
+        homeTemplate.updateSections(sections)
+    }
+
+    // MARK: - Playlists
+
+    private func refreshPlaylists() {
+        let lists = UserLibrary.shared.playlists.sorted { a, b in
+            if a.pinned != b.pinned { return a.pinned }
+            return a.updated > b.updated
+        }
+        let rows = lists.prefix(CPListTemplate.maximumItemCount).map { list -> CPListItem in
+            let row = CPListItem(text: list.name, detailText: Theme.songs(list.items.count),
+                                 image: UIImage(systemName: list.pinned ? "pin.fill" : "music.note.list"))
+            row.accessoryType = .disclosureIndicator
+            row.handler = { [weak self] _, done in
+                self?.openPlaylist(list.id)
                 done()
             }
             return row
         }
-
-        var sections = [CPListSection(items: [shuffle])]
-        if !rows.isEmpty { sections.append(CPListSection(items: rows, header: "Canciones", sectionIndexTitle: nil)) }
-        libraryTemplate.updateSections(tracks.isEmpty ? [] : sections)
+        playlistsTemplate.updateSections(rows.isEmpty ? [] : [CPListSection(items: Array(rows))])
     }
 
-    // MARK: - YouTube
-
-    private func refreshYouTube() {
-        let yt = YouTubeController.shared
-        let nowTitle = yt.title.isEmpty ? "Nada en reproducción" : yt.title
-
-        let controls = [
-            item(yt.isPlaying ? "Pausar" : "Reproducir", nowTitle, yt.isPlaying ? "pause.fill" : "play.fill") { [weak self] in
-                let wasPlaying = yt.isPlaying
-                yt.togglePlayPause()
-                if !wasPlaying { self?.showNowPlaying() }
-            },
-            item("Siguiente", nil, "forward.end.fill") { yt.next() },
-            item("Anterior", nil, "backward.end.fill") { yt.previous() }
-        ]
-
-        let limit = CPListTemplate.maximumItemCount
-        func songItems(_ songs: [YouTubeSong], from source: String) -> [CPListItem] {
-            songs.prefix(limit).enumerated().map { (i, song) -> CPListItem in
-                let row = CPListItem(text: song.title, detailText: song.artist,
-                                     image: UIImage(systemName: "music.note"))
-                row.isPlaying = (yt.current?.id == song.id)
-                row.handler = { [weak self] _, done in
-                    yt.play(songs, startAt: i, from: source)
+    private func openPlaylist(_ id: UUID) {
+        guard let list = UserLibrary.shared.playlist(id), let ic = interfaceController else { return }
+        var sections: [CPListSection] = []
+        if !list.items.isEmpty {
+            let actions = [
+                item("Reproducir", nil, "play.fill") { [weak self] in
+                    Player.shared.play(list.items, from: list.name, shuffled: false)
                     self?.showNowPlaying()
-                    done()
+                },
+                item("Aleatorio", nil, "shuffle") { [weak self] in
+                    Player.shared.play(list.items, from: list.name, shuffled: true)
+                    self?.showNowPlaying()
                 }
-                return row
-            }
+            ]
+            sections.append(CPListSection(items: actions))
+            sections.append(CPListSection(items: rows(list.items, from: list.name), header: "Canciones", sectionIndexTitle: nil))
         }
+        let template = CPListTemplate(title: list.name, sections: sections)
+        template.emptyViewTitleVariants = ["Playlist vacía"]
+        ic.pushTemplate(template, animated: true, completion: nil)
+    }
 
-        let liked = songItems(yt.liked, from: "Canciones que te gustan")
-        let recent = songItems(yt.recent, from: "Escuchado recientemente")
-        let favs = yt.favorites.prefix(limit).map { fav in
-            item(fav.title, nil, "star.fill") { [weak self] in
-                yt.load(urlString: fav.url, autoplay: true)
-                self?.showNowPlaying()
-            }
-        }
+    // MARK: - Radio
 
-        var sections = [CPListSection(items: controls, header: "Controles", sectionIndexTitle: nil)]
-        if liked.isEmpty && recent.isEmpty && favs.isEmpty {
-            let hint = CPListItem(text: "Sin canciones",
-                                  detailText: "Busca canciones en el iPhone y márcalas con Me gusta")
-            sections.append(CPListSection(items: [hint]))
+    private func refreshRadio() {
+        let user = UserLibrary.shared
+        let saved = user.liked.filter { $0.kind == .radio }
+        let recent = user.recent.filter { $0.kind == .radio && !saved.contains($0) }
+        var sections: [CPListSection] = []
+        if !saved.isEmpty {
+            sections.append(CPListSection(items: rows(saved, from: "Tus emisoras"), header: "Tus emisoras", sectionIndexTitle: nil))
         }
-        if !liked.isEmpty { sections.append(CPListSection(items: liked, header: "Me gusta", sectionIndexTitle: nil)) }
-        if !recent.isEmpty { sections.append(CPListSection(items: recent, header: "Recientes", sectionIndexTitle: nil)) }
-        if !favs.isEmpty { sections.append(CPListSection(items: Array(favs), header: "Favoritos del navegador", sectionIndexTitle: nil)) }
-        youtubeTemplate.updateSections(sections)
+        if !recent.isEmpty {
+            sections.append(CPListSection(items: rows(Array(recent.prefix(10)), from: "Radio"),
+                                          header: "Escuchadas hace poco", sectionIndexTitle: nil))
+        }
+        if !popularRadios.isEmpty {
+            sections.append(CPListSection(items: rows(popularRadios, from: "Radios populares"),
+                                          header: "Populares", sectionIndexTitle: nil))
+        }
+        if sections.isEmpty {
+            sections.append(CPListSection(items: [CPListItem(text: "Cargando emisoras…", detailText: nil)]))
+        }
+        radioTemplate.updateSections(sections)
     }
 
     // MARK: - Spotify
@@ -169,6 +222,24 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
 
     // MARK: - Utilidades
+
+    /// Filas de canciones: al tocar una se reproduce la lista desde ahí.
+    private func rows(_ items: [MediaItem], from source: String) -> [CPListItem] {
+        let current = AudioRouter.shared.active == .player ? Player.shared.current?.id : nil
+        let limited = Array(items.prefix(min(CPListTemplate.maximumItemCount, 40)))
+        return limited.enumerated().map { i, media -> CPListItem in
+            let row = CPListItem(text: media.title,
+                                 detailText: media.artist.isEmpty ? media.kind.label : media.artist,
+                                 image: UIImage(systemName: media.kind.icon))
+            row.isPlaying = media.id == current
+            row.handler = { [weak self] _, done in
+                Player.shared.play(items, startAt: i, from: source)
+                self?.showNowPlaying()
+                done()
+            }
+            return row
+        }
+    }
 
     private func item(_ text: String, _ detail: String?, _ symbol: String, action: @escaping () -> Void) -> CPListItem {
         let row = CPListItem(text: text, detailText: detail, image: UIImage(systemName: symbol))

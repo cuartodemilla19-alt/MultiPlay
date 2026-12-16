@@ -31,28 +31,23 @@ enum Theme {
                                                          Color(red: 0.12, green: 0.78, blue: 0.38)],
                                                 startPoint: .topLeading, endPoint: .bottomTrailing)
 
-    static func color(for source: AudioSource) -> Color {
-        switch source {
-        case .local: return cyan
-        case .youtube: return Color(red: 1.0, green: 0.27, blue: 0.23)
-        case .spotify: return Color(red: 0.12, green: 0.78, blue: 0.38)
-        }
-    }
+    static let spotifyGreen = Color(red: 0.12, green: 0.78, blue: 0.38)
+    static let playlistGradient = LinearGradient(colors: [Color(red: 0.36, green: 0.20, blue: 0.62),
+                                                          Color(red: 0.85, green: 0.35, blue: 0.55)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let radioGradient = LinearGradient(colors: [Color(red: 0.40, green: 0.20, blue: 0.85),
+                                                       Color(red: 0.25, green: 0.60, blue: 0.95)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let statsGradient = LinearGradient(colors: [Color(red: 0.95, green: 0.55, blue: 0.10),
+                                                       Color(red: 0.95, green: 0.25, blue: 0.35)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let hiddenGradient = LinearGradient(colors: [Color(white: 0.25), Color(white: 0.45)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing)
 
-    static func label(for source: AudioSource) -> String {
-        switch source {
-        case .local: return "iPhone"
-        case .youtube: return "YouTube"
-        case .spotify: return "Spotify"
-        }
-    }
-
-    static func icon(for source: AudioSource) -> String {
-        switch source {
-        case .local: return "music.note"
-        case .youtube: return "play.rectangle.fill"
-        case .spotify: return "dot.radiowaves.left.and.right"
-        }
+    static func duration(_ seconds: Double) -> String {
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(minutes) min" }
+        return "\(minutes / 60) h \(minutes % 60) min"
     }
 
     static func time(_ seconds: Double) -> String {
@@ -134,58 +129,58 @@ enum ArtworkPalette {
     }
 }
 
-/// Estado de reproducción unificado de la fuente activa.
+/// Lo que suena ahora, venga del reproductor, del navegador de YouTube o de Spotify.
 struct PlaybackInfo {
-    let source: AudioSource
+    let engine: PlaybackEngine
     let title: String
     let subtitle: String
     let artwork: UIImage?
     let isPlaying: Bool
-    let elapsed: Double
-    let duration: Double        // 0 = desconocida
     /// "Reproduciendo desde…"
     let context: String
-    /// Canción de YouTube actual (para "Me gusta").
-    let youtubeSong: YouTubeSong?
+    /// Elemento del reproductor (para Me gusta, playlists, letra…).
+    let item: MediaItem?
     /// Aviso temporal: cargando, saltando anuncio o error.
     let notice: String?
     let isError: Bool
+    let icon: String
+    let color: Color
+
+    var isLive: Bool { item?.isLive ?? false }
 
     static func current(router: AudioRouter,
-                        local: LocalPlayer,
+                        player: Player,
                         youtube: YouTubeController,
                         spotify: SpotifyController) -> PlaybackInfo? {
         switch router.active {
-        case .local:
-            guard let t = local.current else { return nil }
-            return PlaybackInfo(source: .local, title: t.title, subtitle: t.artist,
-                                artwork: local.artwork, isPlaying: local.isPlaying,
-                                elapsed: local.elapsed, duration: local.duration,
-                                context: local.queueTitle.isEmpty ? "Tu biblioteca" : local.queueTitle,
-                                youtubeSong: nil, notice: nil, isError: false)
-        case .youtube:
-            guard !youtube.title.isEmpty else { return nil }
-            var notice: String?
-            if let error = youtube.playbackError {
-                notice = error
-            } else if youtube.isBuffering && !youtube.isPlaying {
-                notice = "Cargando…"
-            } else if youtube.adShowing {
+        case .player:
+            guard let item = player.current else { return nil }
+            var notice = player.notice
+            if notice == nil && item.kind == .youtube && youtube.adShowing {
                 notice = "Saltando anuncio…"
+            } else if notice == nil && player.isBuffering && !player.isPlaying {
+                notice = "Cargando…"
             }
-            return PlaybackInfo(source: .youtube, title: youtube.title,
+            return PlaybackInfo(engine: .player, title: item.title,
+                                subtitle: item.artist.isEmpty ? item.kind.label : item.artist,
+                                artwork: player.artwork, isPlaying: player.isPlaying,
+                                context: player.context.isEmpty ? item.kind.label : player.context,
+                                item: item, notice: notice, isError: player.isError,
+                                icon: item.kind.icon, color: item.kind.color)
+        case .browser:
+            guard !youtube.title.isEmpty else { return nil }
+            return PlaybackInfo(engine: .browser, title: youtube.title,
                                 subtitle: youtube.artist.isEmpty ? "YouTube" : youtube.artist,
                                 artwork: youtube.artwork, isPlaying: youtube.isPlaying,
-                                elapsed: youtube.currentTime, duration: youtube.duration,
-                                context: youtube.queueTitle.isEmpty ? "YouTube" : youtube.queueTitle,
-                                youtubeSong: youtube.current, notice: notice,
-                                isError: youtube.playbackError != nil)
+                                context: "Navegador de YouTube", item: youtube.browserItem,
+                                notice: youtube.adShowing ? "Saltando anuncio…" : nil, isError: false,
+                                icon: "play.rectangle.fill", color: MediaItem.Kind.youtube.color)
         case .spotify:
             guard !spotify.trackName.isEmpty else { return nil }
-            return PlaybackInfo(source: .spotify, title: spotify.trackName, subtitle: spotify.artistName,
+            return PlaybackInfo(engine: .spotify, title: spotify.trackName, subtitle: spotify.artistName,
                                 artwork: spotify.artwork, isPlaying: !spotify.isPaused,
-                                elapsed: 0, duration: 0, context: "Spotify",
-                                youtubeSong: nil, notice: nil, isError: false)
+                                context: "Spotify", item: nil, notice: nil, isError: false,
+                                icon: "dot.radiowaves.left.and.right", color: Theme.spotifyGreen)
         }
     }
 }

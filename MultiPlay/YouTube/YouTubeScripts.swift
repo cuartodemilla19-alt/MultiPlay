@@ -4,8 +4,9 @@ import Foundation
 enum YouTubeScripts {
 
     /// Indica a los scripts si el bloqueo de anuncios está activo e inicializa el contador.
-    static func flag(blocking: Bool) -> String {
-        "window.__mpBlock = \(blocking ? "true" : "false"); window.__mpStats = { pruned: 0, skipped: 0 };"
+    static func flag(blocking: Bool, hold: Bool) -> String {
+        "window.__mpBlock = \(blocking ? "true" : "false"); window.__mpHold = \(hold ? "true" : "false");" +
+        " window.__mpStats = { pruned: 0, skipped: 0 }; window.__mpLastGesture = 0;"
     }
 
     /// Reanuda el vídeo si se pausó sin que lo pidiera el usuario (lo usa Swift al pasar a segundo plano).
@@ -42,16 +43,23 @@ enum YouTubeScripts {
       });
 
       // Reanudación tras bloqueo / segundo plano (misma técnica que Brave).
-      var lastGesture = 0;
       ['touchstart', 'pointerdown', 'mousedown', 'keydown', 'click'].forEach(function (ev) {
-        document.addEventListener(ev, function () { lastGesture = Date.now(); }, true);
+        document.addEventListener(ev, function () {
+          window.__mpLastGesture = Date.now();
+          // Si el usuario toca la página, el reproductor precargado deja de estar en espera.
+          if (window.__mpHold) {
+            window.__mpHold = false;
+            var hv = document.querySelector('video');
+            if (hv) hv.muted = false;
+          }
+        }, true);
       });
       document.addEventListener('pause', function (e) {
         var v = e.target;
         if (!v || v.tagName !== 'VIDEO' || v.ended) return;
         if (!window.__mpBackground) return;
         var now = Date.now();
-        if (now - lastGesture < 1500) return;
+        if (now - (window.__mpLastGesture || 0) < 1500) return;
         if (window.__mpUserPause && now - window.__mpUserPause < 3000) return;
         setTimeout(function () {
           if (v.paused && !v.ended) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
@@ -259,6 +267,83 @@ enum YouTubeScripts {
         return (e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 180);
       }
 
+      // Reproductor precargado: si arranca solo, se pausa y se silencia.
+      function holdCheck(e) {
+        var v = e.target;
+        if (!v || v.tagName !== 'VIDEO' || !window.__mpHold) return;
+        if (Date.now() - (window.__mpLastGesture || 0) < 1500) return;
+        v.muted = true;
+        try { v.pause(); } catch (x) {}
+        var p = document.getElementById('movie_player');
+        if (p && p.pauseVideo) { try { p.pauseVideo(); } catch (x) {} }
+      }
+      document.addEventListener('play', holdCheck, true);
+      document.addEventListener('playing', holdCheck, true);
+
+      // Modo vídeo: solo el reproductor, ocupando todo el espacio.
+      try {
+        var css = document.createElement('style');
+        css.textContent =
+          'html.mp-video,html.mp-video body{background:#000!important;overflow:hidden!important}' +
+          'html.mp-video #player-container-id,html.mp-video .player-container{position:fixed!important;top:0!important;left:0!important;' +
+          'width:100vw!important;height:100vh!important;max-height:none!important;z-index:2147483646!important;background:#000!important;margin:0!important;padding:0!important}' +
+          'html.mp-video #player,html.mp-video #movie_player,html.mp-video .html5-video-player,html.mp-video .html5-video-container{' +
+          'width:100vw!important;height:100vh!important;max-height:none!important;top:0!important;left:0!important}' +
+          'html.mp-video video{width:100vw!important;height:100vh!important;left:0!important;top:0!important;object-fit:contain!important}' +
+          'html.mp-video ytm-mobile-topbar-renderer,html.mp-video ytm-pivot-bar-renderer,html.mp-video header{display:none!important}';
+        (document.head || document.documentElement).appendChild(css);
+      } catch (e) {}
+
+      // Ecualizador experimental con Web Audio (10 bandas, como el nativo).
+      var eq = null;
+      window.__mpEQ = function (cfg) {
+        try {
+          var v = video();
+          if (!v) return 'novideo';
+          if (!cfg && (!eq || eq.video !== v)) return 'off';
+          if (!eq || eq.video !== v) {
+            var AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return 'noaudio';
+            var ctx = (eq && eq.ctx) || new AC();
+            var src = ctx.createMediaElementSource(v);
+            var pre = ctx.createGain();
+            var freqs = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+            var filters = freqs.map(function (f, i) {
+              var b = ctx.createBiquadFilter();
+              b.type = i === 0 ? 'lowshelf' : (i === 9 ? 'highshelf' : 'peaking');
+              b.frequency.value = f;
+              b.Q.value = 1.41;
+              return b;
+            });
+            var an = ctx.createAnalyser();
+            an.fftSize = 512;
+            src.connect(pre);
+            var node = pre;
+            filters.forEach(function (b) { node.connect(b); node = b; });
+            node.connect(an);
+            an.connect(ctx.destination);
+            eq = { ctx: ctx, video: v, pre: pre, filters: filters, an: an, buf: new Float32Array(512), quiet: 0 };
+          }
+          var g = cfg ? cfg.gains : [];
+          eq.filters.forEach(function (b, i) { b.gain.value = g[i] || 0; });
+          eq.pre.gain.value = cfg ? Math.pow(10, (cfg.pre || 0) / 20) : 1;
+          if (eq.ctx.state === 'suspended') eq.ctx.resume();
+          return 'ok';
+        } catch (e) { return 'error: ' + e; }
+      };
+      // Si el ecualizador deja el vídeo mudo (algunos vídeos no lo permiten), se avisa a la app.
+      function eqSilent() {
+        if (!eq) return false;
+        var v = video();
+        if (!v || v !== eq.video || v.paused || v.muted || v.currentTime < 2) { eq.quiet = 0; return false; }
+        if (eq.ctx.state === 'suspended') { try { eq.ctx.resume(); } catch (e) {} }
+        eq.an.getFloatTimeDomainData(eq.buf);
+        var peak = 0;
+        for (var i = 0; i < eq.buf.length; i++) { var a = Math.abs(eq.buf[i]); if (a > peak) peak = a; }
+        eq.quiet = peak < 0.00001 ? eq.quiet + 1 : 0;
+        return eq.quiet >= 10;
+      }
+
       var lastAd = false;
       function tick() {
         try { lastAd = handleAds(); } catch (e) {}
@@ -271,6 +356,8 @@ enum YouTubeScripts {
         var art = '';
         if (md && md.artwork && md.artwork.length) art = md.artwork[md.artwork.length - 1].src;
         var s = window.__mpStats || { pruned: 0, skipped: 0 };
+        var silent = false;
+        try { silent = eqSilent(); } catch (e) {}
         post({
           title: (md && md.title) || document.title.replace(/ - YouTube( Music)?$/, ''),
           artist: (md && md.artist) || '',
@@ -282,6 +369,9 @@ enum YouTubeScripts {
           vid: playerVideoId(),
           error: playerError(),
           ad: lastAd,
+          hold: !!window.__mpHold,
+          gesture: Date.now() - (window.__mpLastGesture || 0) < 10000,
+          eqSilent: silent,
           blocked: (s.pruned || 0) + (s.skipped || 0)
         });
       }

@@ -7,12 +7,7 @@ struct MultiPlayApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environmentObject(AppState.shared)
-                .environmentObject(AudioRouter.shared)
-                .environmentObject(LibraryStore.shared)
-                .environmentObject(LocalPlayer.shared)
-                .environmentObject(YouTubeController.shared)
-                .environmentObject(SpotifyController.shared)
+                .appEnvironment()
                 .onOpenURL { url in
                     _ = SpotifyController.shared.handle(url: url)
                 }
@@ -26,8 +21,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Appearance.configure()
         AudioRouter.shared.configure()
         LibraryStore.shared.reload()
-        // Crea el WebView de YouTube desde el arranque para que CarPlay pueda
-        // controlarlo aunque el usuario no haya abierto la pestaña.
+        _ = AudioEffects.shared      // carga el ecualizador antes de la primera canción
+        _ = UserLibrary.shared
+        _ = Player.shared            // recupera la última sesión (en pausa)
+        // El WebView de YouTube se crea desde el arranque para que CarPlay pueda
+        // usarlo aunque no se abra la pestaña.
         _ = YouTubeController.shared
         return true
     }

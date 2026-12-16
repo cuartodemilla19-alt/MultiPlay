@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: "2"
 
 schemes:
   MultiPlay:
@@ -56,6 +56,9 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         # Acceso a la biblioteca de la app Música
         NSAppleMusicUsageDescription: MultiPlay necesita acceso a tu biblioteca de Música para reproducir las canciones guardadas en el iPhone.
+        # Radios y enlaces de audio que solo existen en http://
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsForMedia: true
         # Spotify
         LSApplicationQueriesSchemes: [spotify]
         CFBundleURLTypes:

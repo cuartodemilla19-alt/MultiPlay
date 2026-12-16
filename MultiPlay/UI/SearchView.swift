@@ -1,20 +1,33 @@
 import SwiftUI
 
-/// Pestaña Buscar: busca a la vez en tu iPhone y en YouTube Music, sin abrir el navegador.
+/// Pestaña Buscar: busca a la vez en tu iPhone, YouTube Music, vídeos de YouTube y radios,
+/// con sugerencias mientras escribes y sin abrir el navegador.
 struct SearchView: View {
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "Todo"
+        case songs = "Canciones"
+        case videos = "Vídeos"
+        case radio = "Radio"
+        case iphone = "iPhone"
+        var id: String { rawValue }
+    }
+
     @EnvironmentObject private var app: AppState
-    @EnvironmentObject private var router: AudioRouter
-    @EnvironmentObject private var youtube: YouTubeController
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var local: LocalPlayer
+    @EnvironmentObject private var player: Player
 
     @State private var query = ""
-    @State private var results: [YouTubeSong] = []
-    @State private var localResults: [Track] = []
+    @State private var filter: Filter = .all
+    @State private var suggestions: [String] = []
+    @State private var songs: [MediaItem] = []
+    @State private var videos: [MediaItem] = []
+    @State private var radios: [MediaItem] = []
     @State private var searchedQuery = ""
     @State private var isSearching = false
     @State private var errorText: String?
     @State private var searchTask: Task<Void, Never>?
+    @State private var suggestTask: Task<Void, Never>?
+    @State private var linkText: String?
     @AppStorage("recentSearches") private var recentSearchesRaw = ""
     @FocusState private var focused: Bool
 
@@ -22,11 +35,15 @@ struct SearchView: View {
     private var recentSearches: [String] {
         recentSearchesRaw.split(separator: "\n").map(String.init)
     }
+    private var looksLikeLink: Bool {
+        trimmed.hasPrefix("http") || trimmed.contains("youtu.be/") || trimmed.contains("youtube.com/") ||
+            trimmed.contains("soundcloud.com/")
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 16) {
                     Text("Buscar")
                         .font(.largeTitle.bold())
                         .foregroundStyle(.white)
@@ -36,7 +53,11 @@ struct SearchView: View {
                     if trimmed.isEmpty {
                         if !recentSearches.isEmpty { recentSearchesSection }
                         browseGrid
+                    } else if looksLikeLink {
+                        linkCard
                     } else {
+                        if focused && !suggestions.isEmpty && searchedQuery != trimmed { suggestionsSection }
+                        chips
                         resultsSection
                     }
                 }
@@ -47,10 +68,21 @@ struct SearchView: View {
             .background(Theme.background.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .withMiniPlayer()
-            .onChange(of: query) { newValue in scheduleSearch(newValue) }
+            .navigationDestination(for: LibraryRoute.self) { RouteView(route: $0) }
+            .onChange(of: query) { newValue in queryChanged(newValue) }
+            .onChange(of: filter) { _ in loadForFilter() }
             .onChange(of: app.pendingSearch) { _ in consumePendingSearch() }
             .onAppear { consumePendingSearch() }
+            .sheet(item: Binding(get: { linkText.map { LinkInput(text: $0) } },
+                                 set: { linkText = $0?.text })) { input in
+                AddLinkSheet(initialText: input.text).appEnvironment()
+            }
         }
+    }
+
+    private struct LinkInput: Identifiable {
+        let text: String
+        var id: String { text }
     }
 
     // MARK: - Campo de búsqueda
@@ -60,7 +92,7 @@ struct SearchView: View {
             Image(systemName: "magnifyingglass")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Color.black)
-            TextField("", text: $query, prompt: Text("¿Qué quieres escuchar?").foregroundColor(Color(white: 0.4)))
+            TextField("", text: $query, prompt: Text("Canciones, artistas, radios o un enlace").foregroundColor(Color(white: 0.4)))
                 .font(.body.weight(.medium))
                 .foregroundStyle(Color.black)
                 .tint(.black)
@@ -98,7 +130,7 @@ struct SearchView: View {
                     .foregroundStyle(Theme.secondaryText)
             }
             ForEach(recentSearches, id: \.self) { term in
-                Button { query = term } label: {
+                Button { pick(term) } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "clock.arrow.circlepath")
                             .foregroundStyle(Theme.secondaryText)
@@ -120,8 +152,15 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Explorar todo").font(.headline).foregroundStyle(.white)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                NavigationLink(value: LibraryRoute.radio) {
+                    GenreCard(genre: Theme.Genre(title: "Radio en directo", query: "",
+                                                 color: Color(red: 0.40, green: 0.25, blue: 0.85),
+                                                 symbol: "antenna.radiowaves.left.and.right"))
+                        .frame(height: 100)
+                }
+                .buttonStyle(.plain)
                 ForEach(Theme.genres) { genre in
-                    Button { query = genre.query } label: {
+                    Button { pick(genre.query) } label: {
                         GenreCard(genre: genre).frame(height: 100)
                     }
                     .buttonStyle(.plain)
@@ -131,50 +170,133 @@ struct SearchView: View {
         .padding(.horizontal, 16)
     }
 
-    // MARK: - Resultados
+    // MARK: - Enlace pegado
 
-    @ViewBuilder
-    private var resultsSection: some View {
-        if !localResults.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("En tu iPhone").font(.headline).foregroundStyle(.white)
-                ForEach(Array(localResults.enumerated()), id: \.element.id) { i, track in
-                    TrackRow(track: track,
-                             isCurrent: router.active == .local && local.current == track,
-                             isPlaying: local.isPlaying) {
-                        rememberSearch(trimmed)
-                        local.play(queue: localResults, startAt: i, from: "Búsqueda: \(trimmed)")
+    private var linkCard: some View {
+        Button { linkText = trimmed } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "link")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.black)
+                    .frame(width: 50, height: 50)
+                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Abrir enlace").font(.headline).foregroundStyle(.white)
+                    Text("Reprodúcelo o guárdalo en una playlist")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(Theme.secondaryText)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: - Sugerencias y filtros
+
+    private var suggestionsSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(suggestions, id: \.self) { s in
+                Button { pick(s) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(Theme.secondaryText)
+                            .frame(width: 24)
+                        Text(s).foregroundStyle(.white).lineLimit(1)
+                        Spacer()
+                        Image(systemName: "arrow.up.left").font(.caption).foregroundStyle(Theme.secondaryText)
                     }
+                    .padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Filter.allCases) { f in
+                    Chip(title: f.rawValue, selected: filter == f) { filter = f }
                 }
             }
             .padding(.horizontal, 16)
         }
+    }
 
+    // MARK: - Resultados
+
+    @ViewBuilder
+    private var resultsSection: some View {
+        let local = localMatches(trimmed)
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text("Canciones").font(.headline).foregroundStyle(.white)
-                Image(systemName: "play.rectangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(Theme.color(for: .youtube))
-                Spacer()
-                if isSearching { ProgressView().tint(.white) }
-            }
-            if let errorText, results.isEmpty, !isSearching {
-                Text(errorText)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondaryText)
-                    .padding(.vertical, 12)
-            }
-            ForEach(Array(results.enumerated()), id: \.element.id) { i, song in
-                SongRow(song: song,
-                        isCurrent: router.active == .youtube && youtube.current?.id == song.id,
-                        isPlaying: youtube.isPlaying) {
-                    rememberSearch(searchedQuery)
-                    youtube.play(results, startAt: i, from: "Búsqueda: \(searchedQuery)")
+            switch filter {
+            case .all:
+                if !local.isEmpty {
+                    sectionHeader("En tu iPhone", icon: MediaItem.Kind.local)
+                    rows(Array(local.prefix(4)), context: "Búsqueda: \(trimmed)")
                 }
+                sectionHeader("Canciones", icon: .youtube)
+                status(for: songs)
+                rows(songs, context: "Búsqueda: \(searchedQuery)")
+            case .songs:
+                status(for: songs)
+                rows(songs, context: "Búsqueda: \(searchedQuery)")
+            case .videos:
+                status(for: videos)
+                rows(videos, context: "Vídeos: \(searchedQuery)")
+            case .radio:
+                status(for: radios)
+                rows(radios, context: "Radio")
+            case .iphone:
+                if library.deviceAccess != .authorized && library.tracks.isEmpty {
+                    AccessCard()
+                } else if local.isEmpty {
+                    Text("No hay canciones de tu iPhone que coincidan.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                rows(local, context: "Búsqueda: \(trimmed)")
             }
         }
         .padding(.horizontal, 16)
+    }
+
+    private func sectionHeader(_ title: String, icon kind: MediaItem.Kind) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(.headline).foregroundStyle(.white)
+            Image(systemName: kind.icon).font(.caption).foregroundStyle(kind.color)
+            Spacer()
+        }
+        .padding(.top, 6)
+    }
+
+    @ViewBuilder
+    private func status(for list: [MediaItem]) -> some View {
+        if isSearching && list.isEmpty {
+            HStack { Spacer(); ProgressView().tint(.white); Spacer() }
+                .padding(.vertical, 12)
+        } else if let errorText, list.isEmpty {
+            Text(errorText)
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondaryText)
+                .padding(.vertical, 12)
+        }
+    }
+
+    private func rows(_ items: [MediaItem], context: String) -> some View {
+        ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+            ItemRow(item: item) {
+                rememberSearch(searchedQuery.isEmpty ? trimmed : searchedQuery)
+                focused = false
+                player.play(items, startAt: i, from: context)
+            }
+        }
     }
 
     // MARK: - Lógica
@@ -182,58 +304,121 @@ struct SearchView: View {
     private func consumePendingSearch() {
         guard let pending = app.pendingSearch else { return }
         app.pendingSearch = nil
-        query = pending
+        filter = .all
+        pick(pending)
     }
 
-    /// Búsqueda mientras escribes (espera a que dejes de teclear).
-    private func scheduleSearch(_ text: String) {
+    private func pick(_ term: String) {
+        query = term
+        rememberSearch(term)
+        runSearch(term, delay: 0)
+        focused = false
+    }
+
+    private func queryChanged(_ text: String) {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else {
             searchTask?.cancel()
-            results = []
-            localResults = []
+            suggestTask?.cancel()
+            songs = []
+            videos = []
+            radios = []
+            suggestions = []
             errorText = nil
             isSearching = false
             searchedQuery = ""
             return
         }
-        runSearch(q, delay: 450_000_000)
+        guard !looksLikeLink else { return }
+        if q == searchedQuery { return }
+        suggestTask?.cancel()
+        suggestTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            if Task.isCancelled { return }
+            let list = await YouTubeSearch.suggestions(q)
+            if Task.isCancelled { return }
+            suggestions = list
+        }
+        runSearch(q, delay: 500_000_000)
     }
 
     private func runSearch(_ q: String, delay: UInt64) {
-        guard !q.isEmpty else { return }
+        guard !q.isEmpty, !looksLikeLink else { return }
         searchTask?.cancel()
-        localResults = matchLocal(q)
+        let current = filter
         searchTask = Task { @MainActor in
             if delay > 0 {
                 try? await Task.sleep(nanoseconds: delay)
                 if Task.isCancelled { return }
             }
+            if searchedQuery != q {
+                songs = []
+                videos = []
+                radios = []
+            }
             isSearching = true
             errorText = nil
-            do {
-                let found = try await YouTubeSearch.search(q)
-                if Task.isCancelled { return }
-                results = found
-                searchedQuery = q
-                if found.isEmpty { errorText = "No hay resultados para «\(q)»." }
-            } catch {
-                if Task.isCancelled { return }
-                results = []
-                errorText = "No se pudo buscar en YouTube. Revisa tu conexión a internet."
-            }
+            await fetch(q, for: current)
+            if Task.isCancelled { return }
+            searchedQuery = q
             isSearching = false
         }
     }
 
-    private func matchLocal(_ q: String) -> [Track] {
+    /// Al cambiar de filtro se busca lo que falte (vídeos y radios solo cuando se piden).
+    private func loadForFilter() {
+        let q = trimmed
+        guard !q.isEmpty, !looksLikeLink else { return }
+        let needs: Bool
+        switch filter {
+        case .all, .songs: needs = songs.isEmpty || searchedQuery != q
+        case .videos: needs = videos.isEmpty || searchedQuery != q
+        case .radio: needs = radios.isEmpty || searchedQuery != q
+        case .iphone: needs = false
+        }
+        if needs { runSearch(q, delay: 0) }
+    }
+
+    @MainActor
+    private func fetch(_ q: String, for filter: Filter) async {
+        do {
+            switch filter {
+            case .all, .songs:
+                let found = MediaItem.list(try await YouTubeSearch.search(q))
+                if Task.isCancelled { return }
+                songs = found
+                if found.isEmpty { errorText = "No hay resultados para «\(q)»." }
+                // Deja el reproductor de YouTube preparado para que el primer toque suene al instante.
+                if let first = found.first, player.current?.kind != .youtube {
+                    YouTubeController.shared.prewarm(videoID: first.ref, startAt: 0)
+                }
+            case .videos:
+                let found = MediaItem.list(try await YouTubeSearch.videos(q))
+                if Task.isCancelled { return }
+                videos = found
+                if found.isEmpty { errorText = "No hay vídeos para «\(q)»." }
+            case .radio:
+                let found = try await RadioBrowser.search(q)
+                if Task.isCancelled { return }
+                radios = found
+                if found.isEmpty { errorText = "No hay emisoras para «\(q)»." }
+            case .iphone:
+                break
+            }
+        } catch {
+            if Task.isCancelled { return }
+            errorText = "No se pudo buscar. Revisa tu conexión a internet."
+        }
+    }
+
+    private func localMatches(_ q: String) -> [MediaItem] {
         guard q.count >= 2 else { return [] }
         let matches = library.allTracks.filter {
             $0.title.localizedCaseInsensitiveContains(q) ||
             $0.artist.localizedCaseInsensitiveContains(q) ||
             $0.album.localizedCaseInsensitiveContains(q)
         }
-        return Array(matches.prefix(5))
+        return MediaItem.list(Array(matches.prefix(filter == .iphone ? 100 : 5)))
     }
 
     private func rememberSearch(_ q: String) {

@@ -1,12 +1,22 @@
 import SwiftUI
 
-/// Pestaña Inicio: saludo, accesos rápidos, escuchado recientemente, géneros y tus álbumes.
+/// Pestaña Inicio: saludo, accesos rápidos, playlists, recientes, resumen, radios y géneros.
 struct HomeView: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var youtube: YouTubeController
+    @EnvironmentObject private var user: UserLibrary
+    @EnvironmentObject private var player: Player
+    @State private var showSettings = false
+    @State private var radios: [MediaItem] = []
 
     private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+
+    private var sortedPlaylists: [Playlist] {
+        user.playlists.sorted { a, b in
+            if a.pinned != b.pinned { return a.pinned }
+            return a.updated > b.updated
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -14,10 +24,12 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 30) {
                     header
                     shortcuts
-                    if !youtube.recent.isEmpty { recentSection }
+                    playlistsSection
+                    if !user.recent.isEmpty { recentSection }
+                    statsCard
+                    if !radios.isEmpty { radioSection }
                     genresSection
                     if !library.albums.isEmpty { albumsSection }
-                    if !youtube.liked.isEmpty { likedSection }
                     if !library.artists.isEmpty { artistsSection }
                 }
                 .padding(.top, 8)
@@ -27,6 +39,10 @@ struct HomeView: View {
             .toolbar(.hidden, for: .navigationBar)
             .withMiniPlayer()
             .navigationDestination(for: LibraryRoute.self) { RouteView(route: $0) }
+            .sheet(isPresented: $showSettings) { SettingsView().appEnvironment() }
+            .task {
+                if radios.isEmpty { radios = (try? await RadioBrowser.popular()) ?? [] }
+            }
         }
     }
 
@@ -51,14 +67,23 @@ struct HomeView: View {
             Text(Theme.greeting())
                 .font(.title.bold())
                 .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             Spacer()
-            Button { app.tab = .search } label: {
-                Image(systemName: "magnifyingglass")
+            NavigationLink(value: LibraryRoute.stats) {
+                Image(systemName: "chart.bar.fill")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 36, height: 40)
+            }
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 40)
             }
         }
+        .buttonStyle(.plain)
         .padding(.horizontal, 16)
     }
 
@@ -75,15 +100,16 @@ struct HomeView: View {
             NavigationLink(value: LibraryRoute.recent) {
                 shortcut("Escuchado recientemente") { GradientTile(gradient: Theme.recentGradient, symbol: "clock.fill", cornerRadius: 0) }
             }
+            NavigationLink(value: LibraryRoute.radio) {
+                shortcut("Radio en directo") { GradientTile(gradient: Theme.radioGradient, symbol: "antenna.radiowaves.left.and.right", cornerRadius: 0) }
+            }
+            ForEach(sortedPlaylists.filter { $0.pinned }.prefix(4)) { list in
+                NavigationLink(value: LibraryRoute.playlist(list.id)) {
+                    shortcut(list.name) { PlaylistCover(playlist: list, cornerRadius: 0) }
+                }
+            }
             NavigationLink(value: LibraryRoute.spotify) {
                 shortcut("Spotify") { GradientTile(gradient: Theme.spotifyGradient, symbol: "dot.radiowaves.left.and.right", cornerRadius: 0) }
-            }
-            ForEach(Array(youtube.recent.prefix(4).enumerated()), id: \.element.id) { i, song in
-                Button {
-                    youtube.play(youtube.recent, startAt: i, from: "Escuchado recientemente")
-                } label: {
-                    shortcut(song.title) { RemoteArtwork(url: song.thumbnailURL, cornerRadius: 0) }
-                }
             }
         }
         .buttonStyle(.plain)
@@ -108,18 +134,87 @@ struct HomeView: View {
         .contentShape(Rectangle())
     }
 
-    // MARK: - Carruseles
+    // MARK: - Secciones
 
-    private var recentSection: some View {
-        carousel("Escuchado recientemente") {
-            ForEach(Array(youtube.recent.prefix(15).enumerated()), id: \.element.id) { i, song in
-                Button {
-                    youtube.play(youtube.recent, startAt: i, from: "Escuchado recientemente")
-                } label: {
-                    MediaCard(title: song.title, subtitle: song.artist) {
-                        RemoteArtwork(url: song.thumbnailURL, cornerRadius: 0)
+    private var playlistsSection: some View {
+        carousel("Tus playlists") {
+            Button { Prompt.newPlaylist() } label: {
+                MediaCard(title: "Nueva playlist", subtitle: "iPhone, YouTube, SoundCloud…") {
+                    ZStack {
+                        Theme.surface
+                        Image(systemName: "plus")
+                            .font(.system(size: 44, weight: .semibold))
+                            .foregroundStyle(.white)
                     }
                 }
+            }
+            ForEach(sortedPlaylists) { list in
+                NavigationLink(value: LibraryRoute.playlist(list.id)) {
+                    MediaCard(title: list.name, subtitle: Theme.songs(list.items.count)) {
+                        PlaylistCover(playlist: list, cornerRadius: 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private var recentSection: some View {
+        let recent = Array(user.recent.prefix(15))
+        return carousel("Escuchado recientemente") {
+            ForEach(Array(recent.enumerated()), id: \.element.id) { i, item in
+                Button {
+                    player.play(user.recent, startAt: i, from: "Escuchado recientemente")
+                } label: {
+                    MediaCard(title: item.title, subtitle: item.artist.isEmpty ? item.kind.label : item.artist,
+                              circle: item.isLive) {
+                        ItemArtwork(item: item, cornerRadius: 0)
+                    }
+                }
+                .contextMenu { ItemMenuItems(item: item) }
+            }
+        }
+    }
+
+    private var statsCard: some View {
+        let week = user.seconds(lastDays: 7)
+        let topArtist = user.topArtists.first?.name
+        return NavigationLink(value: LibraryRoute.stats) {
+            HStack(spacing: 14) {
+                Image(systemName: "chart.bar.xaxis")
+                    .font(.system(size: 26, weight: .bold))
+                    .frame(width: 54, height: 54)
+                    .background(Color.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Tu resumen de la semana").font(.headline)
+                    Text(week > 0
+                         ? "\(Theme.duration(week)) escuchados" + (topArtist.map { " · Top: \($0)" } ?? "")
+                         : "Tus minutos y artistas favoritos, cuando quieras")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(2)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.subheadline.weight(.bold))
+            }
+            .foregroundStyle(.white)
+            .padding(14)
+            .background(Theme.statsGradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 16)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var radioSection: some View {
+        carousel("Radios populares") {
+            ForEach(Array(radios.prefix(15).enumerated()), id: \.element.id) { i, item in
+                Button {
+                    player.play(radios, startAt: i, from: "Radios populares")
+                } label: {
+                    MediaCard(title: item.title, subtitle: item.artist, width: 120, circle: true) {
+                        ItemArtwork(item: item, cornerRadius: 0)
+                    }
+                }
+                .contextMenu { ItemMenuItems(item: item) }
             }
         }
     }
@@ -143,20 +238,6 @@ struct HomeView: View {
                         if let first = album.tracks.first {
                             TrackThumb(track: first, cornerRadius: 0)
                         }
-                    }
-                }
-            }
-        }
-    }
-
-    private var likedSection: some View {
-        carousel("Tus Me gusta") {
-            ForEach(Array(youtube.liked.prefix(15).enumerated()), id: \.element.id) { i, song in
-                Button {
-                    youtube.play(youtube.liked, startAt: i, from: "Canciones que te gustan")
-                } label: {
-                    MediaCard(title: song.title, subtitle: song.artist) {
-                        RemoteArtwork(url: song.thumbnailURL, cornerRadius: 0)
                     }
                 }
             }

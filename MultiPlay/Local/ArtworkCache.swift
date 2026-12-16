@@ -26,3 +26,21 @@ final class ArtworkCache {
         return image
     }
 }
+
+/// Carátula a tamaño completo de cualquier elemento (para "Ahora suena" y la pantalla de bloqueo).
+enum ArtworkLoader {
+    static func image(for item: MediaItem) async -> UIImage? {
+        switch item.kind {
+        case .local:
+            guard let track = await MainActor.run(body: { item.track }) else { return nil }
+            return await track.loadArtwork()
+        default:
+            guard let url = item.artworkURL else { return nil }
+            var request = URLRequest(url: url)
+            request.cachePolicy = .returnCacheDataElseLoad
+            request.timeoutInterval = 15
+            guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
+            return UIImage(data: data)
+        }
+    }
+}

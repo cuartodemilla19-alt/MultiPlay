@@ -136,8 +136,29 @@ final class LibraryStore: ObservableObject {
 
     // MARK: - Álbumes y artistas
 
+    /// Busca una canción local por su id ("file:…" o "lib:…").
+    func track(id: String) -> Track? {
+        if let t = tracksByID[id] { return t }
+        // La biblioteca aún no se ha cargado: se busca directamente en la app Música.
+        if id.hasPrefix("lib:"), let pid = UInt64(id.dropFirst(4)), deviceAccess == .authorized {
+            let query = MPMediaQuery.songs()
+            query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: pid),
+                                                              forProperty: MPMediaItemPropertyPersistentID))
+            if let item = query.items?.first { return Track(item: item) }
+        }
+        return nil
+    }
+
+    /// Solo lo ya cargado (rápido, para dibujar listas).
+    func cachedTrack(id: String) -> Track? { tracksByID[id] }
+
+    private var tracksByID: [String: Track] = [:]
+
     private func rebuildGroups() {
         let all = allTracks
+        var map: [String: Track] = [:]
+        for t in all { map[t.id] = t }
+        tracksByID = map
         let byName: (MediaGroup, MediaGroup) -> Bool = {
             $0.title.localizedStandardCompare($1.title) == .orderedAscending
         }

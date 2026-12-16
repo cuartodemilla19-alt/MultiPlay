@@ -85,6 +85,54 @@ enum YouTubeSearch {
                            thumbnail: thumb)
     }
 
+    // MARK: - Sugerencias mientras escribes
+
+    static func suggestions(_ query: String) async -> [String] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count >= 2,
+              let json = try? await post("https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false",
+                                         origin: "https://music.youtube.com",
+                                         client: ["clientName": "WEB_REMIX", "clientVersion": "1.20250101.01.00"],
+                                         body: ["input": q]) else { return [] }
+        var result: [String] = []
+        collect(json, key: "searchSuggestionRenderer") { r in
+            let runs = dig(r, "suggestion", "runs") as? [[String: Any]] ?? []
+            let text = runs.compactMap { $0["text"] as? String }.joined()
+            if !text.isEmpty && !result.contains(text) { result.append(text) }
+        }
+        return Array(result.prefix(6))
+    }
+
+    // MARK: - Radio de una canción (canciones parecidas, como en YouTube Music)
+
+    static func radio(for videoID: String) async throws -> [YouTubeSong] {
+        guard isValidID(videoID) else { return [] }
+        let json = try await post("https://music.youtube.com/youtubei/v1/next?prettyPrint=false",
+                                  origin: "https://music.youtube.com",
+                                  client: ["clientName": "WEB_REMIX", "clientVersion": "1.20250101.01.00"],
+                                  body: ["videoId": videoID, "playlistId": "RDAMVM\(videoID)", "isAudioOnly": true])
+        var songs: [YouTubeSong] = []
+        collect(json, key: "playlistPanelVideoRenderer") { r in
+            guard let id = r["videoId"] as? String, isValidID(id) else { return }
+            let title = (dig(r, "title", "runs") as? [[String: Any]])?.first?["text"] as? String ?? ""
+            let byline = (dig(r, "longBylineText", "runs") as? [[String: Any]] ?? [])
+                .compactMap { $0["text"] as? String }.joined()
+            let parts = byline.components(separatedBy: "•")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let length = (dig(r, "lengthText", "runs") as? [[String: Any]])?.first?["text"] as? String
+            let thumbs = dig(r, "thumbnail", "thumbnails") as? [[String: Any]] ?? []
+            let thumb = (thumbs.last?["url"] as? String).map { upscale($0) } ?? "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"
+            songs.append(YouTubeSong(id: id,
+                                     title: title,
+                                     artist: parts.first ?? "",
+                                     album: parts.count > 2 ? parts[1] : "",
+                                     duration: length.flatMap { parseDuration($0) } ?? 0,
+                                     thumbnail: thumb))
+        }
+        return unique(songs)
+    }
+
     // MARK: - YouTube (filtro "Vídeos"), de respaldo
 
     static func videos(_ query: String) async throws -> [YouTubeSong] {

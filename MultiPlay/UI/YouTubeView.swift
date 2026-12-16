@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 
+/// Pestaña YouTube: la web completa con bloqueo de anuncios.
 struct YouTubeView: View {
     @EnvironmentObject private var yt: YouTubeController
     @State private var showFavorites = false
@@ -24,7 +25,7 @@ struct YouTubeView: View {
                         .padding(24)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                         .padding()
-                    } else if yt.isLoading && yt.title.isEmpty {
+                    } else if yt.isLoading && yt.webView.url == nil {
                         ProgressView().tint(.white)
                     }
                 }
@@ -50,9 +51,18 @@ struct YouTubeView: View {
                             .foregroundStyle(yt.blockerActive ? .green : .orange)
                     }
                     ToolbarItemGroup(placement: .navigationBarTrailing) {
-                        Button { yt.addCurrentToFavorites() } label: { Image(systemName: "star") }
-                        Button { showFavorites = true } label: { Image(systemName: "list.star") }
                         Menu {
+                            if let item = yt.browserItem {
+                                Section(item.title) {
+                                    ItemMenuItems(item: item)
+                                }
+                            }
+                            Button { yt.addCurrentToFavorites() } label: {
+                                Label("Guardar página en favoritos", systemImage: "star")
+                            }
+                            Button { showFavorites = true } label: {
+                                Label("Favoritos del navegador", systemImage: "list.star")
+                            }
                             Button { yt.reload() } label: { Label("Recargar", systemImage: "arrow.clockwise") }
                             Toggle("Bloquear anuncios", isOn: Binding(get: { yt.blockerEnabled },
                                                                       set: { yt.setBlocker($0) }))
@@ -62,14 +72,19 @@ struct YouTubeView: View {
                         } label: { Image(systemName: "ellipsis.circle") }
                     }
                 }
-                .sheet(isPresented: $showFavorites) { FavoritesSheet() }
+                .sheet(isPresented: $showFavorites) { FavoritesSheet().appEnvironment() }
+                .onAppear {
+                    yt.releaseHoldForUser()
+                    yt.loadHomeIfNeeded()
+                }
         }
     }
 }
 
 struct WebViewHost: UIViewRepresentable {
     let webView: WKWebView
-    func makeUIView(context: Context) -> WebViewContainer { WebViewContainer(webView: webView) }
+    var interactive = true
+    func makeUIView(context: Context) -> WebViewContainer { WebViewContainer(webView: webView, interactive: interactive) }
     func updateUIView(_ uiView: WebViewContainer, context: Context) {}
 }
 
@@ -81,7 +96,7 @@ private struct FavoritesSheet: View {
         NavigationStack {
             List {
                 if yt.favorites.isEmpty {
-                    Text("Pulsa ★ en un vídeo o lista para guardarlo. Los favoritos aparecen también en CarPlay.")
+                    Text("Guarda un vídeo, canal o lista desde el menú ··· para volver a él. Los favoritos aparecen también en CarPlay.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(yt.favorites) { fav in
@@ -95,5 +110,6 @@ private struct FavoritesSheet: View {
             .navigationTitle("Favoritos")
             .toolbar { Button("Cerrar") { dismiss() } }
         }
+        .preferredColorScheme(.dark)
     }
 }

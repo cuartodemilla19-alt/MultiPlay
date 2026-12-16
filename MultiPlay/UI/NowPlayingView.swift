@@ -1,41 +1,65 @@
 import SwiftUI
 
-/// Pantalla completa "Ahora suena": fondo con el color de la carátula, barra de progreso,
-/// aleatorio / repetir, Me gusta, salida de audio y cola.
+/// Pantalla completa "Ahora suena": carátula o vídeo (YouTube, como YouTube Music),
+/// barra de progreso, controles, Me gusta, letra, ecualizador, temporizador, velocidad y cola.
 struct NowPlayingView: View {
+    enum Panel: String, Identifiable {
+        case queue, lyrics, equalizer
+        var id: String { rawValue }
+    }
+
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var router: AudioRouter
-    @EnvironmentObject private var local: LocalPlayer
+    @EnvironmentObject private var player: Player
+    @EnvironmentObject private var library: UserLibrary
+    @EnvironmentObject private var effects: AudioEffects
     @EnvironmentObject private var youtube: YouTubeController
     @EnvironmentObject private var spotify: SpotifyController
     @Environment(\.dismiss) private var dismiss
-    @State private var showQueue = false
+    @State private var panel: Panel?
 
     var body: some View {
-        let info = PlaybackInfo.current(router: router, local: local, youtube: youtube, spotify: spotify)
+        let info = PlaybackInfo.current(router: router, player: player, youtube: youtube, spotify: spotify)
         let playing = info?.isPlaying ?? false
+        let isYouTube = info?.engine == .player && info?.item?.kind == .youtube
+        let showVideo = isYouTube && player.videoMode
 
         VStack(spacing: 0) {
             header(info)
+            if isYouTube {
+                ModeSwitch(video: $player.videoMode)
+                    .padding(.top, 6)
+            }
             Spacer(minLength: 12)
-            ArtworkView(image: info?.artwork,
-                        placeholder: info.map { Theme.icon(for: $0.source) } ?? "music.note",
-                        cornerRadius: 8)
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: 360)
-                .scaleEffect(playing || info == nil ? 1 : 0.9)
-                .shadow(color: .black.opacity(0.45), radius: 24, y: 14)
-                .animation(.spring(response: 0.45, dampingFraction: 0.8), value: playing)
+            if showVideo {
+                VideoSurface()
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
+            } else {
+                ArtworkView(image: info?.artwork, placeholder: info?.icon ?? "music.note", cornerRadius: 8)
+                    .aspectRatio(1, contentMode: .fit)
+                    .frame(maxWidth: 360)
+                    .scaleEffect(playing || info == nil ? 1 : 0.9)
+                    .shadow(color: .black.opacity(0.45), radius: 24, y: 14)
+                    .animation(.spring(response: 0.45, dampingFraction: 0.8), value: playing)
+                    .gesture(
+                        DragGesture(minimumDistance: 30).onEnded { g in
+                            guard abs(g.translation.width) > abs(g.translation.height) else { return }
+                            if g.translation.width < -60 { router.next() } else if g.translation.width > 60 { router.previous() }
+                        }
+                    )
+            }
             Spacer(minLength: 20)
             titleRow(info)
-                .padding(.bottom, 16)
-            ScrubBar(elapsed: info?.elapsed ?? 0, duration: info?.duration ?? 0) { router.seek(to: $0) }
-                .disabled((info?.duration ?? 0) <= 0)
+                .padding(.bottom, 14)
+            progress(info)
             noticeLine(info)
-            controls(playing: playing, enabled: info != nil)
+            controls(info)
                 .padding(.top, 6)
             footer(info)
-                .padding(.top, 22)
+                .padding(.top, 18)
         }
         .padding(.horizontal, 24)
         .padding(.top, 6)
@@ -48,11 +72,15 @@ struct NowPlayingView: View {
                 .animation(.easeInOut(duration: 0.6), value: info?.title)
         )
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showQueue) {
-            QueueSheet()
-                .environmentObject(router)
-                .environmentObject(local)
-                .environmentObject(youtube)
+        .sheet(item: $panel) { p in
+            Group {
+                switch p {
+                case .queue: QueueSheet()
+                case .lyrics: LyricsSheet()
+                case .equalizer: EqualizerView()
+                }
+            }
+            .appEnvironment()
         }
     }
 
@@ -77,18 +105,18 @@ struct NowPlayingView: View {
             }
             Spacer()
             Menu {
-                if let song = info?.youtubeSong {
-                    let liked = youtube.isLiked(song)
-                    Button { youtube.toggleLike(song) } label: {
-                        Label(liked ? "Quitar de Me gusta" : "Añadir a Me gusta", systemImage: liked ? "heart.slash" : "heart")
-                    }
+                if let item = info?.item {
+                    ItemMenuItems(item: item, includeQueueActions: info?.engine != .player)
                 }
-                if info?.source == .youtube {
+                if info?.item?.kind == .youtube || info?.engine == .browser {
                     Button { openBrowser() } label: {
-                        Label("Ver el vídeo en la pestaña YouTube", systemImage: "play.rectangle")
+                        Label("Abrir en la pestaña YouTube", systemImage: "safari")
                     }
                 }
-                Button { showQueue = true } label: {
+                Button { panel = .equalizer } label: {
+                    Label("Ecualizador y sonido", systemImage: "slider.vertical.3")
+                }
+                Button { panel = .queue } label: {
                     Label("Cola de reproducción", systemImage: "list.bullet")
                 }
             } label: {
@@ -102,26 +130,76 @@ struct NowPlayingView: View {
     }
 
     private func titleRow(_ info: PlaybackInfo?) -> some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(info?.title ?? "Nada en reproducción")
                     .font(.title2.bold())
                     .lineLimit(1)
-                Text(info?.subtitle ?? "Busca algo para escuchar")
-                    .font(.body)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    if let info {
+                        Image(systemName: info.icon)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(info.color)
+                    }
+                    Text(info?.subtitle ?? "Busca algo para escuchar")
+                        .lineLimit(1)
+                }
+                .font(.body)
+                .foregroundStyle(.white.opacity(0.7))
             }
             Spacer(minLength: 0)
-            if let song = info?.youtubeSong {
-                let liked = youtube.isLiked(song)
-                Button { youtube.toggleLike(song) } label: {
+            if let item = info?.item {
+                Menu {
+                    Button { Prompt.newPlaylist(with: [item]) } label: {
+                        Label("Nueva playlist…", systemImage: "plus")
+                    }
+                    ForEach(library.playlists) { list in
+                        Button {
+                            let added = library.add([item], to: list.id)
+                            AppState.shared.toast(added > 0 ? "Añadida a «\(list.name)»" : "Ya estaba en «\(list.name)»")
+                        } label: {
+                            Label(list.name, systemImage: library.contains(item, in: list.id) ? "checkmark" : "music.note.list")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus.circle")
+                        .font(.title2)
+                        .frame(width: 40, height: 44)
+                }
+                let liked = library.isLiked(item)
+                Button { library.toggleLike(item) } label: {
                     Image(systemName: liked ? "heart.fill" : "heart")
                         .font(.title2)
                         .foregroundStyle(liked ? Theme.accent : Color.white)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 40, height: 44)
                 }
                 .buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func progress(_ info: PlaybackInfo?) -> some View {
+        if info?.isLive == true {
+            VStack(spacing: 6) {
+                ProgressLine(progress: 1, color: info?.color ?? .white)
+                    .frame(height: 4)
+                HStack(spacing: 6) {
+                    Circle().fill(Color.red).frame(width: 7, height: 7)
+                    Text("EN DIRECTO").font(.caption2.weight(.heavy))
+                    Spacer()
+                }
+                .foregroundStyle(.white.opacity(0.8))
+            }
+            .padding(.vertical, 8)
+        } else {
+            switch info?.engine {
+            case .browser:
+                ScrubBar(elapsed: youtube.currentTime, duration: youtube.duration) { router.seek(to: $0) }
+            case .spotify:
+                ScrubBar(elapsed: 0, duration: 0) { _ in }.disabled(true)
+            default:
+                PlayerScrubBar(progress: player.progress) { router.seek(to: $0) }
             }
         }
     }
@@ -145,14 +223,19 @@ struct NowPlayingView: View {
         }
     }
 
-    private func controls(playing: Bool, enabled: Bool) -> some View {
-        HStack {
-            Button { router.shuffle.toggle() } label: {
+    private func controls(_ info: PlaybackInfo?) -> some View {
+        let enabled = info != nil
+        let isPlayer = info?.engine == .player
+        let playing = info?.isPlaying ?? false
+        return HStack {
+            Button { player.shuffle.toggle() } label: {
                 Image(systemName: "shuffle")
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(router.shuffle ? Theme.accent : Color.white)
+                    .foregroundStyle(player.shuffle ? Theme.accent : Color.white)
                     .frame(width: 44, height: 44)
             }
+            .disabled(!isPlayer)
+            .opacity(isPlayer ? 1 : 0.35)
             Spacer()
             Button { router.previous() } label: {
                 Image(systemName: "backward.end.fill").font(.system(size: 30))
@@ -162,10 +245,14 @@ struct NowPlayingView: View {
             Button { router.togglePlayPause() } label: {
                 ZStack {
                     Circle().fill(Color.white).frame(width: 70, height: 70)
-                    Image(systemName: playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(.black)
-                        .offset(x: playing ? 0 : 3)
+                    if isPlayer && player.isBuffering && !player.isPlaying && !player.isError {
+                        ProgressView().tint(.black).scaleEffect(1.3)
+                    } else {
+                        Image(systemName: playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundStyle(.black)
+                            .offset(x: playing ? 0 : 3)
+                    }
                 }
             }
             Spacer()
@@ -174,12 +261,14 @@ struct NowPlayingView: View {
                     .frame(width: 54, height: 54)
             }
             Spacer()
-            Button { router.cycleRepeat() } label: {
-                Image(systemName: router.repeatMode == .one ? "repeat.1" : "repeat")
+            Button { cycleRepeat() } label: {
+                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(router.repeatMode == .off ? Color.white : Theme.accent)
+                    .foregroundStyle(player.repeatMode == .off ? Color.white : Theme.accent)
                     .frame(width: 44, height: 44)
             }
+            .disabled(!isPlayer)
+            .opacity(isPlayer ? 1 : 0.35)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -187,20 +276,43 @@ struct NowPlayingView: View {
     }
 
     private func footer(_ info: PlaybackInfo?) -> some View {
-        HStack {
+        let isPlayer = info?.engine == .player
+        return HStack(spacing: 0) {
             RoutePickerButton().frame(width: 34, height: 34)
             Spacer()
-            if info?.source == .youtube {
-                Button { openBrowser() } label: {
-                    Image(systemName: "play.rectangle").font(.title3)
-                }
-                .padding(.trailing, 18)
+            if isPlayer, let item = info?.item, !item.isLive {
+                footerButton("quote.bubble") { panel = .lyrics }
+                Spacer()
             }
-            Button { showQueue = true } label: {
-                Image(systemName: "list.bullet").font(.title3)
+            SleepTimerMenu()
+            Spacer()
+            if isPlayer && info?.isLive == false {
+                SpeedMenu()
+                Spacer()
             }
+            footerButton(effects.isActive ? "slider.vertical.3" : "slider.horizontal.3",
+                         tint: effects.isActive ? Theme.accent : .white) { panel = .equalizer }
+            Spacer()
+            footerButton("list.bullet") { panel = .queue }
         }
         .buttonStyle(.plain)
+    }
+
+    private func footerButton(_ symbol: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.title3)
+                .foregroundStyle(tint)
+                .frame(width: 36, height: 36)
+        }
+    }
+
+    private func cycleRepeat() {
+        switch player.repeatMode {
+        case .off: player.repeatMode = .all
+        case .all: player.repeatMode = .one
+        case .one: player.repeatMode = .off
+        }
     }
 
     private func openBrowser() {
@@ -209,31 +321,195 @@ struct NowPlayingView: View {
     }
 }
 
-/// Lista "A continuación".
+// MARK: - Canción / Vídeo
+
+/// Selector "Canción | Vídeo", como en YouTube Music.
+private struct ModeSwitch: View {
+    @Binding var video: Bool
+    @Namespace private var ns
+
+    var body: some View {
+        HStack(spacing: 0) {
+            option("Canción", selected: !video) { video = false }
+            option("Vídeo", selected: video) { video = true }
+        }
+        .padding(3)
+        .background(Color.white.opacity(0.12), in: Capsule())
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: video)
+    }
+
+    private func option(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(selected ? Color.black : Color.white)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 6)
+                .background {
+                    if selected {
+                        Capsule().fill(Color.white).matchedGeometryEffect(id: "mode", in: ns)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// El reproductor de YouTube, mostrando solo el vídeo.
+private struct VideoSurface: View {
+    @EnvironmentObject private var youtube: YouTubeController
+
+    var body: some View {
+        WebViewHost(webView: youtube.webView, interactive: true)
+            .background(Color.black)
+            .onAppear { youtube.setVideoLayout(true) }
+            .onDisappear { youtube.setVideoLayout(false) }
+    }
+}
+
+/// Barra de progreso que solo se redibuja ella (dos veces por segundo).
+struct PlayerScrubBar: View {
+    @ObservedObject var progress: PlaybackProgress
+    let onSeek: (Double) -> Void
+
+    var body: some View {
+        ScrubBar(elapsed: progress.elapsed, duration: progress.duration, onSeek: onSeek)
+            .disabled(progress.duration <= 0)
+    }
+}
+
+// MARK: - Temporizador y velocidad
+
+struct SleepTimerMenu: View {
+    @EnvironmentObject private var player: Player
+
+    var body: some View {
+        Menu {
+            if player.sleepEnd != nil || player.sleepAfterTrack {
+                Button(role: .destructive) { player.cancelSleep() } label: {
+                    Label("Desactivar temporizador", systemImage: "xmark")
+                }
+            }
+            Button { player.sleepAtEndOfTrack() } label: {
+                Label("Al terminar la canción", systemImage: "music.note")
+            }
+            ForEach([5, 10, 15, 30, 45, 60, 90], id: \.self) { m in
+                Button("\(m) minutos") { player.setSleepTimer(minutes: m) }
+            }
+        } label: {
+            if let end = player.sleepEnd {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Label(Theme.time(max(0, end.timeIntervalSince(context.date))), systemImage: "moon.zzz.fill")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                }
+                .frame(height: 36)
+            } else {
+                Image(systemName: player.sleepAfterTrack ? "moon.zzz.fill" : "moon.zzz")
+                    .font(.title3)
+                    .foregroundStyle(player.sleepAfterTrack ? Theme.accent : Color.white)
+                    .frame(width: 36, height: 36)
+            }
+        }
+    }
+}
+
+struct SpeedMenu: View {
+    @EnvironmentObject private var effects: AudioEffects
+
+    var body: some View {
+        Menu {
+            Picker("Velocidad", selection: $effects.speed) {
+                ForEach(AudioEffects.speeds, id: \.self) { s in
+                    Text(Self.label(s)).tag(s)
+                }
+            }
+        } label: {
+            Text(Self.label(effects.speed))
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .foregroundStyle(effects.speed == 1 ? Color.white : Theme.accent)
+                .frame(minWidth: 36, minHeight: 36)
+        }
+    }
+
+    static func label(_ s: Float) -> String {
+        let text = s == Float(Int(s)) ? String(Int(s)) : String(format: "%g", s)
+        return text.replacingOccurrences(of: ".", with: ",") + "×"
+    }
+}
+
+// MARK: - Cola
+
+/// "Sonando ahora" y "A continuación": tocar para saltar, arrastrar para ordenar, deslizar para quitar.
 struct QueueSheet: View {
     @EnvironmentObject private var router: AudioRouter
-    @EnvironmentObject private var local: LocalPlayer
-    @EnvironmentObject private var youtube: YouTubeController
+    @EnvironmentObject private var player: Player
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    switch router.active {
-                    case .local: localQueue
-                    case .youtube: youtubeQueue
-                    case .spotify:
-                        Text("La cola de Spotify se gestiona en la app de Spotify.")
-                            .foregroundStyle(Theme.secondaryText)
+            List {
+                if router.active != .player {
+                    Text(router.active == .spotify
+                         ? "La cola de Spotify se gestiona en la app de Spotify."
+                         : "Estás viendo un vídeo en el navegador de YouTube: la cola la gestiona la propia página.")
+                        .foregroundStyle(Theme.secondaryText)
+                        .listRowBackground(Color.clear)
+                }
+                if let current = player.current {
+                    Section {
+                        ItemRow(item: current, showsMenu: false) {}
+                            .listRowBackground(Color.clear)
+                    } header: {
+                        sectionHeader("Sonando ahora")
                     }
                 }
-                .padding(16)
+                let next = player.upNext
+                if !next.isEmpty {
+                    Section {
+                        ForEach(Array(next.enumerated()), id: \.offset) { offset, item in
+                            ItemRow(item: item, showsMenu: false) {
+                                player.jump(to: player.index + 1 + offset)
+                            }
+                            .listRowBackground(Color.clear)
+                        }
+                        .onDelete { player.removeUpNext(at: $0) }
+                        .onMove { player.moveUpNext(from: $0, to: $1) }
+                    } header: {
+                        HStack {
+                            sectionHeader("A continuación · \(player.context)")
+                            Spacer()
+                            Button("Vaciar") { player.clearUpNext() }
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.secondaryText)
+                                .textCase(nil)
+                        }
+                    }
+                }
+                if player.current != nil {
+                    Section {
+                        Toggle(isOn: $player.autoRadio) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Reproducción automática")
+                                Text("Al acabar la cola sigue con canciones parecidas.")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.secondaryText)
+                            }
+                        }
+                        .tint(Theme.accent)
+                        .listRowBackground(Color.clear)
+                    }
+                }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .background(Theme.background.ignoresSafeArea())
             .navigationTitle("Cola")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    EditButton()
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Cerrar") { dismiss() }
                 }
@@ -242,51 +518,104 @@ struct QueueSheet: View {
         .preferredColorScheme(.dark)
     }
 
-    @ViewBuilder
-    private var localQueue: some View {
-        if let current = local.current {
-            heading("Sonando ahora")
-            TrackRow(track: current, isCurrent: true, isPlaying: local.isPlaying) {}
-        }
-        if local.index + 1 < local.queue.count {
-            heading("A continuación")
-            ForEach(Array(local.queue.enumerated()).filter { $0.offset > local.index }, id: \.offset) { item in
-                TrackRow(track: item.element, isCurrent: false, isPlaying: false) {
-                    local.jump(to: item.offset)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var youtubeQueue: some View {
-        if let current = youtube.current {
-            heading("Sonando ahora")
-            SongRow(song: current, isCurrent: true, isPlaying: youtube.isPlaying) {}
-            if youtube.queueIndex + 1 < youtube.queue.count {
-                heading("A continuación")
-                ForEach(Array(youtube.queue.enumerated()).filter { $0.offset > youtube.queueIndex }, id: \.offset) { item in
-                    SongRow(song: item.element, isCurrent: false, isPlaying: false) {
-                        youtube.jump(to: item.offset)
-                    }
-                }
-            } else {
-                Text("Al terminar, YouTube seguirá con canciones parecidas.")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.secondaryText)
-                    .padding(.top, 12)
-            }
-        } else {
-            Text("Estás usando el navegador de YouTube: la cola la gestiona la propia página.")
-                .foregroundStyle(Theme.secondaryText)
-        }
-    }
-
-    private func heading(_ text: String) -> some View {
+    private func sectionHeader(_ text: String) -> some View {
         Text(text)
             .font(.headline)
             .foregroundStyle(.white)
-            .padding(.top, 12)
-            .padding(.bottom, 4)
+            .textCase(nil)
+            .lineLimit(1)
+    }
+}
+
+// MARK: - Letra
+
+/// Letra sincronizada (LRCLIB): la línea actual se resalta y se sigue sola; toca una línea para saltar.
+struct LyricsSheet: View {
+    @EnvironmentObject private var player: Player
+    @Environment(\.dismiss) private var dismiss
+    @State private var lyrics: Lyrics?
+    @State private var loading = true
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if loading {
+                    ProgressView().tint(.white)
+                } else if let lyrics {
+                    if lyrics.isSynced {
+                        SyncedLyricsView(lyrics: lyrics, progress: player.progress) { player.seek(to: $0) }
+                    } else {
+                        ScrollView {
+                            Text(lyrics.plain)
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(20)
+                        }
+                    }
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: "quote.bubble").font(.largeTitle)
+                        Text("No hay letra para esta canción").font(.headline)
+                        Text("Las letras vienen de LRCLIB, una base de datos abierta.")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    .foregroundStyle(.white)
+                    .padding()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ArtworkPalette.color(for: player.artwork).ignoresSafeArea())
+            .navigationTitle(player.current?.title ?? "Letra")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Cerrar") { dismiss() } }
+            }
+            .task(id: player.current?.id) {
+                guard let item = player.current else {
+                    loading = false
+                    return
+                }
+                loading = true
+                lyrics = await LyricsService.lyrics(for: item)
+                loading = false
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct SyncedLyricsView: View {
+    let lyrics: Lyrics
+    @ObservedObject var progress: PlaybackProgress
+    let onSeek: (Double) -> Void
+
+    var body: some View {
+        let currentLine = lyrics.index(at: progress.elapsed)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(lyrics.lines) { line in
+                        Text(line.text.isEmpty ? "♪" : line.text)
+                            .font(.title2.weight(.bold))
+                            .foregroundStyle(line.id == currentLine ? Color.white : Color.white.opacity(0.4))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(line.id)
+                            .onTapGesture { onSeek(line.time) }
+                    }
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 40)
+                .animation(.easeInOut(duration: 0.25), value: currentLine)
+            }
+            .onChange(of: currentLine) { line in
+                guard let line else { return }
+                withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(line, anchor: .center) }
+            }
+            .onAppear {
+                if let line = currentLine { proxy.scrollTo(line, anchor: .center) }
+            }
+        }
     }
 }
