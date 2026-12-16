@@ -16,6 +16,10 @@ final class YouTubeSignInTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        // Sin páginas de otras pruebas sonando de verdad (sus informes se mezclarían con los simulados).
+        YouTubeController.shared.webView.loadHTMLString("<!doctype html><html><body></body></html>",
+                                                        baseURL: URL(string: "https://m.youtube.com/blank"))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         youtube.stopBackend()
         AudioRouter.shared.activate(.player)
         player.pause()
