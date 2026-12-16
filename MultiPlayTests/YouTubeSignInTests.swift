@@ -77,11 +77,14 @@ final class YouTubeSignInTests: XCTestCase {
         XCTAssertFalse(youtube.needsSignIn, "Al sonar de verdad desaparece el aviso")
     }
 
-    func testOtherErrors_stillSkipToNext() {
+    /// Otros errores no se confunden con el de la cuenta (y siguen pasando a la siguiente canción).
+    func testOtherErrors_areNotSignIn() {
         player.play([song, other], from: "Prueba")
         youtube.receive(report(vid: song.ref, paused: true, time: 0, error: "Video unavailable"))
         XCTAssertFalse(youtube.needsSignIn)
-        spin(2.2)
-        XCTAssertEqual(player.current?.id, other.id, "Un vídeo no disponible pasa a la siguiente")
+        XCTAssertTrue(player.isError)
+        XCTAssertTrue((player.notice ?? "").contains("no está disponible"), "Aviso: \(player.notice ?? "-")")
+        XCTAssertFalse(YouTubeController.isBotCheck("Video unavailable"))
+        XCTAssertTrue(YouTubeController.isBotCheck("Sign in to confirm you’re not a bot"))
     }
 }
