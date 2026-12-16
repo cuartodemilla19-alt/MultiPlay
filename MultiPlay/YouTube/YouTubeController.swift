@@ -421,13 +421,14 @@ final class YouTubeController: NSObject, ObservableObject {
 
     // MARK: - Pantalla bloqueada: mantener la página despierta
 
-    /// Con la pantalla bloqueada iOS puede congelar la página de YouTube en cuanto deja de sonar.
-    /// Play y pausa son instantáneos, pero pasar de canción o mover la barra necesita que YouTube
-    /// siga trabajando unos segundos (descargar otra canción u otro punto). Mientras hay una
-    /// llamada a la página sin terminar, WebKit la mantiene activa: se encadenan llamadas de ~1 s.
+    /// Con la pantalla bloqueada iOS puede dormir la app y la página de YouTube en cuanto deja de
+    /// sonar. Play y pausa son instantáneos, pero pasar de canción o mover la barra necesita que
+    /// YouTube siga trabajando unos segundos (descargar otra canción u otro punto): durante ese rato
+    /// la app pide tiempo a iOS y le hace a la página una pregunta corta cada segundo.
+    /// (Sin callAsyncJavaScript: es de una biblioteca de WebKit que no está en todos los iOS y la app no abría.)
     private var awakeUntil = Date.distantPast
     private var awakeRunning = false
-    private var lastAwakeError = Date.distantPast
+    private var awakeTask: UIBackgroundTaskIdentifier = .invalid
     private(set) var awakeTicks = 0
     /// Solo para las pruebas: se comporta como con la pantalla bloqueada.
     var simulateBackgroundForTesting = false
@@ -447,32 +448,39 @@ final class YouTubeController: NSObject, ObservableObject {
     /// Mantiene la página despierta al menos `seconds` (tras una orden de la pantalla bloqueada).
     func keepAwake(for seconds: TimeInterval) {
         awakeUntil = max(awakeUntil, Date().addingTimeInterval(seconds))
+        guard isInBackground, youtubeInUse else { return }
+        if awakeTask == .invalid {
+            awakeTask = UIApplication.shared.beginBackgroundTask(withName: "PrismaLockScreen") { [weak self] in
+                self?.endAwakeTask()
+            }
+        }
         pumpAwake()
     }
 
     private func pumpAwake() {
-        guard !awakeRunning, isInBackground, youtubeInUse,
-              pagePlaying || awaitingStart || Date() < awakeUntil else { return }
+        guard !awakeRunning else { return }
+        guard isInBackground, youtubeInUse, Date() < awakeUntil || awaitingStart else {
+            endAwakeTask()
+            return
+        }
         awakeRunning = true
         let started = Date()
-        webView.callAsyncJavaScript("await new Promise(function (r) { setTimeout(r, 900); }); return 1;",
-                                    arguments: [:], in: nil, in: .defaultClient) { [weak self] result in
+        webView.evaluateJavaScript("1") { [weak self] _, _ in
             guard let self else { return }
-            self.awakeRunning = false
             self.awakeTicks += 1
             let took = Date().timeIntervalSince(started)
-            if case .failure(let error) = result {
-                // Normal mientras se carga otra página; se anota como mucho una vez cada 30 s.
-                if Date().timeIntervalSince(self.lastAwakeError) > 30 {
-                    self.lastAwakeError = Date()
-                    DiagLog.shared.add("No se pudo mantener despierta la página: \(error.localizedDescription)")
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.pumpAwake() }
-                return
+            if took > 3 { DiagLog.shared.add(String(format: "La página estuvo dormida %.1f s", took)) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                self.awakeRunning = false
+                self.pumpAwake()
             }
-            if took > 3 { DiagLog.shared.add(String(format: "La página estuvo congelada %.1f s", took)) }
-            self.pumpAwake()
         }
+    }
+
+    private func endAwakeTask() {
+        guard awakeTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(awakeTask)
+        awakeTask = .invalid
     }
 
     /// Velocidad de reproducción (la elegida en Sonido).
