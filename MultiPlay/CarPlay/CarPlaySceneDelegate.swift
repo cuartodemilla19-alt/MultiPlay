@@ -7,6 +7,7 @@ import UIKit
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private var interfaceController: CPInterfaceController?
     private var cancellables = Set<AnyCancellable>()
+    fileprivate var cancellablesForHeart = Set<AnyCancellable>()
 
     private let homeTemplate = CPListTemplate(title: "Para ti", sections: [])
     private let playlistsTemplate = CPListTemplate(title: "Playlists", sections: [])
@@ -27,6 +28,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
         let tabs = CPTabBarTemplate(templates: [homeTemplate, playlistsTemplate, radioTemplate, spotifyTemplate])
         interfaceController.setRootTemplate(tabs, animated: false, completion: nil)
+        setupNowPlayingButtons()
 
         let user = UserLibrary.shared
         let library = LibraryStore.shared
@@ -257,5 +259,28 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func showNowPlaying() {
         guard let ic = interfaceController, ic.topTemplate !== CPNowPlayingTemplate.shared else { return }
         ic.pushTemplate(CPNowPlayingTemplate.shared, animated: true, completion: nil)
+    }
+}
+
+// MARK: - Corazón en "Ahora suena"
+
+extension CarPlaySceneDelegate {
+    /// Botón de "Me gusta" en la pantalla "Ahora suena" de CarPlay.
+    func setupNowPlayingButtons() {
+        refreshHeart()
+        NotificationCenter.default.publisher(for: .nowPlayingLikeChanged)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshHeart() }
+            .store(in: &cancellablesForHeart)
+    }
+
+    private func refreshHeart() {
+        let liked = AudioRouter.shared.currentItem.map { UserLibrary.shared.isLiked($0) } ?? false
+        let image = UIImage(systemName: liked ? "heart.fill" : "heart") ?? UIImage()
+        let heart = CPNowPlayingImageButton(image: image) { _ in
+            guard let item = AudioRouter.shared.currentItem else { return }
+            UserLibrary.shared.toggleLike(item)
+        }
+        CPNowPlayingTemplate.shared.updateNowPlayingButtons([heart])
     }
 }

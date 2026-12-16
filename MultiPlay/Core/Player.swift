@@ -569,6 +569,9 @@ final class Player: ObservableObject {
 
     func publishNowPlaying() {
         guard AudioRouter.shared.active == .player, let item = current else { return }
+        // Con YouTube el audio sale de WebKit: la app reproduce silencio para conservar los controles.
+        NowPlayingAnchor.shared.setActive(isPlaying && item.kind.backend == .youtube)
+        AudioRouter.shared.refreshFeedback()
         lastPublish = Date()
         let rate = item.isLive ? 1 : Double(AudioEffects.shared.speed)
         NowPlaying.publish(title: item.title,

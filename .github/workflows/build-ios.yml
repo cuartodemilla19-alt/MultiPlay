@@ -7,11 +7,16 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      diagnostico:
+        description: "Diagnóstico: YouTube real y pantalla bloqueada del simulador"
+        type: boolean
+        default: false
 
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -26,14 +31,59 @@ jobs:
           set -o pipefail
           SIM_ID=$(xcrun simctl list devices available | grep -E '^\s+iPhone' | head -1 | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}')
           echo "Simulador: $SIM_ID"
+          echo "SIM_ID=$SIM_ID" >> "$GITHUB_ENV"
           xcodebuild test \
             -project MultiPlay.xcodeproj \
             -scheme MultiPlay \
             -destination "id=$SIM_ID" \
             -derivedDataPath build-tests \
+            -only-testing:MultiPlayTests \
+            -skip-testing:MultiPlayTests/SearchPlaybackLiveTests \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee test.log | grep -E "Test Case|error:|Executed|TEST (SUCCEEDED|FAILED)" || true
           grep -q "TEST SUCCEEDED" test.log
+
+      # Solo al lanzarlo a mano con "diagnostico": no bloquea la creación del IPA.
+      - name: "Diagnóstico: audio del Mac"
+        if: ${{ inputs.diagnostico }}
+        continue-on-error: true
+        run: |
+          system_profiler SPAudioDataType | head -40 || true
+          if ! system_profiler SPAudioDataType | grep -q "Output"; then
+            echo "Sin salida de audio: se instala BlackHole"
+            brew install --cask blackhole-2ch || true
+            sudo killall coreaudiod || true
+            sleep 3
+            system_profiler SPAudioDataType | head -40 || true
+          fi
+
+      - name: "Diagnóstico: YouTube real y pantalla bloqueada"
+        if: ${{ inputs.diagnostico }}
+        continue-on-error: true
+        run: |
+          xcodebuild test \
+            -project MultiPlay.xcodeproj \
+            -scheme MultiPlay \
+            -destination "id=$SIM_ID" \
+            -derivedDataPath build-tests \
+            -only-testing:MultiPlayTests/SearchPlaybackLiveTests \
+            -only-testing:MultiPlayUITests \
+            -resultBundlePath diag.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            > diag.log 2>&1 || true
+          grep -E "\[LIVE\]|\[LOCK\]|Test Case|error:|Executed|TEST (SUCCEEDED|FAILED)" diag.log | cut -c1-1500 || true
+          mkdir -p diag/adjuntos
+          xcrun xcresulttool export attachments --path diag.xcresult --output-path diag/adjuntos || true
+          cp diag.log diag/ || true
+          ls -la diag/adjuntos | head -50 || true
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && inputs.diagnostico }}
+        with:
+          name: diagnostico
+          path: diag
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Compilar (sin firma)
         run: |

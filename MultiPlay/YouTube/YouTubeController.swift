@@ -78,6 +78,7 @@ final class YouTubeController: NSObject, ObservableObject {
     private var observations: [NSKeyValueObservation] = []
     private var lastPageBlocked = 0
     private var wasPlayingBeforeBackground = false
+    private var metaAppliedFor: String?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     private static let playScript = """
@@ -262,6 +263,8 @@ final class YouTubeController: NSObject, ObservableObject {
 
     func stopBackend() {
         guard nativeID != nil else { return }
+        metaAppliedFor = nil
+        js("window.__mpSetMeta && window.__mpSetMeta(null);")
         nativeID = nil
         nativeItem = nil
         awaitingStart = false
@@ -328,6 +331,13 @@ final class YouTubeController: NSObject, ObservableObject {
     func setVideoLayout(_ on: Bool) {
         videoLayout = on
         js("document.documentElement.classList.toggle('mp-video', \(on));")
+    }
+
+    /// Estado interno resumido (para los registros de las pruebas).
+    var debugSummary: String {
+        "native=\(nativeID ?? "-") page=\(pageVideoID.isEmpty ? "-" : pageVideoID) pagePlaying=\(pagePlaying) " +
+        "hold=\(holdActive) scriptsHold=\(scriptsHold) awaiting=\(awaitingStart) autoplay=\(Date() < autoplayUntil) " +
+        "ad=\(adShowing) loading=\(webView.isLoading) url=\(webView.url?.absoluteString ?? "-")"
     }
 
     /// El usuario toca la página (pestaña YouTube o modo vídeo): deja de estar "en espera".
@@ -526,6 +536,7 @@ final class YouTubeController: NSObject, ObservableObject {
                 if playing && !ad {
                     awaitingStart = false
                     applyPerVideoSettings(want)
+                    applyNowPlayingMetadata(item)
                 }
                 Player.shared.backendState(.youtube, id: item.id, playing: playing && !ad,
                                            buffering: awaitingStart || ad)
@@ -643,6 +654,22 @@ final class YouTubeController: NSObject, ObservableObject {
                          artwork: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg")
     }
 
+    /// La pantalla bloqueada muestra el título y la carátula de la app aunque los controles
+    /// los tenga la página (WebKit).
+    private func applyNowPlayingMetadata(_ item: MediaItem) {
+        guard metaAppliedFor != item.id else { return }
+        metaAppliedFor = item.id
+        var title = item.title
+        #if DEBUG
+        if UITestHooks.value("-mpScenario") != nil { title = "[web] " + title }
+        #endif
+        let meta: [String: String] = ["title": title, "artist": item.artist, "album": item.album,
+                                      "artwork": item.artwork]
+        guard let data = try? JSONSerialization.data(withJSONObject: meta),
+              let json = String(data: data, encoding: .utf8) else { return }
+        js("window.__mpSetMeta && window.__mpSetMeta(\(json));")
+    }
+
     private func applyPerVideoSettings(_ id: String) {
         if rateAppliedFor != id {
             rateAppliedFor = id
@@ -667,6 +694,8 @@ final class YouTubeController: NSObject, ObservableObject {
 
     private func publishBrowserNowPlaying() {
         guard !adShowing, !title.isEmpty else { return }
+        NowPlayingAnchor.shared.setActive(isPlaying)
+        AudioRouter.shared.refreshFeedback()
         lastPublish = Date()
         NowPlaying.publish(title: title, artist: artist, album: nil,
                            duration: duration, elapsed: currentTime,

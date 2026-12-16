@@ -51,6 +51,7 @@ final class AudioRouter: ObservableObject {
             SpotifyController.shared.pause()
         case .spotify:
             Player.shared.pause()
+            NowPlayingAnchor.shared.setActive(false)
             YouTubeController.shared.pauseBrowserVideo()
         }
     }
@@ -129,6 +130,43 @@ final class AudioRouter: ObservableObject {
                         c.seekForwardCommand, c.seekBackwardCommand] as [MPRemoteCommand] {
             command.isEnabled = false
         }
+        // "Me gusta" (CarPlay y, si iOS lo muestra, la pantalla bloqueada).
+        c.likeCommand.localizedTitle = "Me gusta"
+        c.likeCommand.localizedShortTitle = "Me gusta"
+        c.likeCommand.addTarget { [weak self] _ in
+            guard let item = self?.currentItem else { return .noActionableNowPlayingItem }
+            UserLibrary.shared.toggleLike(item)
+            self?.refreshFeedback()
+            return .success
+        }
+        c.likeCommand.isEnabled = feedbackCommandsEnabled
+    }
+
+    /// Los botones de valoración pueden ocupar el sitio de Anterior en la pantalla bloqueada:
+    /// solo se activan si las pruebas demuestran que no lo tapan.
+    static var feedbackEnabledByDefault = false
+    private lazy var feedbackCommandsEnabled = Self.feedbackEnabledByDefault
+
+    func setFeedbackCommandsEnabled(_ on: Bool) {
+        feedbackCommandsEnabled = on
+        MPRemoteCommandCenter.shared().likeCommand.isEnabled = on
+        refreshFeedback()
+    }
+
+    /// Lo que suena ahora, sea cual sea el motor (para "Me gusta").
+    var currentItem: MediaItem? {
+        switch active {
+        case .player: return Player.shared.current
+        case .browser: return YouTubeController.shared.browserItem
+        case .spotify: return nil
+        }
+    }
+
+    /// Marca "Me gusta" según la canción actual (pantalla bloqueada y CarPlay).
+    func refreshFeedback() {
+        let liked = currentItem.map { UserLibrary.shared.isLiked($0) } ?? false
+        MPRemoteCommandCenter.shared().likeCommand.isActive = liked
+        NotificationCenter.default.post(name: .nowPlayingLikeChanged, object: nil)
     }
 
     @objc private func handleInterruption(_ note: Notification) {
@@ -196,4 +234,9 @@ enum NowPlaying {
         let position = MPRemoteCommandCenter.shared().changePlaybackPositionCommand
         if position.isEnabled != seekable { position.isEnabled = seekable }
     }
+}
+
+extension Notification.Name {
+    /// Cambió el "Me gusta" de lo que suena (lo usa CarPlay para el corazón).
+    static let nowPlayingLikeChanged = Notification.Name("nowPlayingLikeChanged")
 }

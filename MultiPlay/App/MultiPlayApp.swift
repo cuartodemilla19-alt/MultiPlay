@@ -27,6 +27,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // El WebView de YouTube se crea desde el arranque para que CarPlay pueda
         // usarlo aunque no se abra la pestaña.
         _ = YouTubeController.shared
+        #if DEBUG
+        UITestHooks.runScenarioIfNeeded()
+        #endif
         return true
     }
 }

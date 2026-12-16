@@ -127,6 +127,11 @@ struct MiniPlayerView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(info.isPlaying ? "Pausar" : "Reproducir")
+                .accessibilityIdentifier("miniPlayPause")
+                .accessibilityValue(info.engine == .player && player.isError ? "error"
+                                    : info.isPlaying ? "playing"
+                                    : (info.engine == .player && player.isBuffering ? "buffering" : "paused"))
             }
             .padding(.leading, 8)
             .padding(.trailing, 6)

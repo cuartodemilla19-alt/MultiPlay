@@ -94,6 +94,7 @@ final class UserLibrary: ObservableObject {
         }
         rebuildIndexes()
         scheduleSave()
+        AudioRouter.shared.refreshFeedback()
     }
 
     // MARK: - Historial

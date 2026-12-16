@@ -17,11 +17,12 @@ schemes:
       targets:
         MultiPlay: all
         MultiPlayTests: [test]
+        MultiPlayUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
-      targets: [MultiPlayTests]
+      targets: [MultiPlayTests, MultiPlayUITests]
     archive:
       config: Release
 
@@ -38,6 +39,20 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.multiplay.tests
         GENERATE_INFOPLIST_FILE: YES
+
+  # Pantalla bloqueada real del simulador (diagnóstico, no bloquea el IPA).
+  MultiPlayUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: MultiPlayUITests
+    dependencies:
+      - target: MultiPlay
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.multiplay.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: MultiPlay
 
   MultiPlay:
     type: application

@@ -260,6 +260,7 @@ struct ItemRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("itemRow")
             if showsMenu {
                 ItemMenu(item: item, playlistID: playlistID)
             }

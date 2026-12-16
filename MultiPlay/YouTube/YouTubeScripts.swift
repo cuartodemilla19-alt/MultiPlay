@@ -107,23 +107,65 @@ enum YouTubeScripts {
         if (action === 'previoustrack') { history.back(); return true; }
         return false;
       };
+      window.__mpClaimControls = function () {};
+      window.__mpSetMeta = function () {};
+      window.__mpSetPosition = function () {};
+      window.__mpMSInfo = 'none';
       try {
-        if (navigator.mediaSession && navigator.mediaSession.setActionHandler) {
-          var orig = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
-          owned.forEach(function (a) {
-            try { orig(a, function (d) { window.__mpRemote(a, d); }); } catch (e) {}
-          });
+        var ms = navigator.mediaSession;
+        if (ms && ms.setActionHandler) {
+          var orig = ms.setActionHandler.bind(ms);
+          var claimed = {};
+          // Controles del sistema (pantalla bloqueada, CarPlay…): siempre los de la app.
           // Sin botones de ±10 s: iOS los pondría en lugar de Siguiente/Anterior.
-          blocked.forEach(function (a) { try { orig(a, null); } catch (e) {} });
-          // Los de YouTube se guardan (siguiente/anterior en la pestaña YouTube los usa),
-          // pero los controles del sistema siguen pasando por la app.
-          navigator.mediaSession.setActionHandler = function (action, handler) {
+          window.__mpClaimControls = function () {
+            owned.forEach(function (a) {
+              try { orig(a, claimed[a] || (claimed[a] = function (d) { window.__mpRemote(a, d); })); } catch (e) {}
+            });
+            blocked.forEach(function (a) { try { orig(a, null); } catch (e) {} });
+          };
+          window.__mpClaimControls();
+          // Los de YouTube se guardan (siguiente/anterior en la pestaña YouTube los usa).
+          ms.setActionHandler = function (action, handler) {
             handlers[action] = handler;
             if (owned.indexOf(action) >= 0 || blocked.indexOf(action) >= 0) return;
             try { return orig(action, handler); } catch (e) {}
           };
+
+          // Título, artista y carátula de la app (no los del vídeo) mientras suena una canción de la app.
+          var proto = Object.getPrototypeOf(ms);
+          var desc = proto && Object.getOwnPropertyDescriptor(proto, 'metadata');
+          if (desc && desc.set && desc.get) {
+            Object.defineProperty(ms, 'metadata', {
+              configurable: true,
+              get: function () { return desc.get.call(ms); },
+              set: function (v) { if (!window.__mpMeta) desc.set.call(ms, v); }
+            });
+          }
+          window.__mpSetMeta = function (m) {
+            window.__mpMeta = m || null;
+            if (!m || !window.MediaMetadata || !desc || !desc.set) return;
+            try {
+              desc.set.call(ms, new MediaMetadata({
+                title: m.title || '', artist: m.artist || '', album: m.album || '',
+                artwork: m.artwork ? [{ src: m.artwork, sizes: '512x512' }] : []
+              }));
+            } catch (e) {}
+          };
+          // Barra de progreso de la pantalla bloqueada.
+          window.__mpSetPosition = function (v) {
+            try {
+              if (!v || !isFinite(v.duration) || v.duration <= 0) return;
+              if (ms.setPositionState) {
+                ms.setPositionState({ duration: v.duration, playbackRate: v.playbackRate || 1,
+                                      position: Math.min(Math.max(0, v.currentTime || 0), v.duration) });
+              }
+              ms.playbackState = v.paused ? 'paused' : 'playing';
+            } catch (e) {}
+          };
+          window.__mpMSInfo = 'ok' + (ms.setPositionState ? '+pos' : '') + (window.MediaMetadata ? '+meta' : '');
         }
-      } catch (e) {}
+      } catch (e) { window.__mpMSInfo = 'error: ' + e; }
     })();
     """#
 
@@ -397,6 +439,9 @@ enum YouTubeScripts {
         if (!busy && tickCount % 4 !== 0) return;
         try { lastAd = handleAds(); } catch (e) {}
         if (tickCount % 4 === 0) { try { if (window.__mpBlock !== false) removeEnforcement(); } catch (e) {} }
+        // Controles de la pantalla bloqueada: se reclaman cada segundo (YouTube puede quitarlos) y
+        // se mantiene la posición para que la barra se pueda arrastrar.
+        if (tickCount % 4 === 0) { try { window.__mpClaimControls(); if (v && !lastAd) window.__mpSetPosition(v); } catch (e) {} }
       }
 
       // Solo se manda un informe a la app si algo cambió; mientras suena, dos por segundo
