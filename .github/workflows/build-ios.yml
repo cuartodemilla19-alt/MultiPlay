@@ -43,6 +43,14 @@ jobs:
             2>&1 | tee test.log | grep -E "Test Case|error:|Executed|TEST (SUCCEEDED|FAILED)" || true
           grep -q "TEST SUCCEEDED" test.log
 
+      # Si las pruebas fallan sin decir por qué (la app se cierra al arrancar, etc.), aquí se ve.
+      - name: Registro de las pruebas (solo si fallan)
+        if: failure()
+        run: |
+          grep -nE "error|Error|failed|crash|Crash|Fatal|exited|Testing failed|encountered" test.log | head -80 || true
+          echo "----- final del registro -----"
+          tail -80 test.log || true
+
       # Solo al lanzarlo a mano con "diagnostico": no bloquea la creación del IPA.
       - name: "Diagnóstico: audio del Mac"
         if: ${{ inputs.diagnostico }}

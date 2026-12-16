@@ -42,7 +42,7 @@ final class AudioRouter: ObservableObject {
         if engine != .spotify { try? AVAudioSession.sharedInstance().setActive(true) }
         guard engine != active else { return }
         active = engine   // primero, para que los demás no publiquen "Ahora suena" al pausarse
-        YouTubeController.shared.scheduleQueueSync()
+        DispatchQueue.main.async { YouTubeController.shared.scheduleQueueSync() }
         switch engine {
         case .player:
             YouTubeController.shared.pauseBrowserVideo()

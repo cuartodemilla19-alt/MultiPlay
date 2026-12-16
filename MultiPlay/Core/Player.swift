@@ -29,8 +29,15 @@ final class Player: ObservableObject {
 
     enum Backend { case native, youtube, soundcloud }
 
-    @Published private(set) var queue: [MediaItem] = [] { didSet { YouTubeController.shared.scheduleQueueSync() } }
-    @Published private(set) var index = 0 { didSet { if index != oldValue { YouTubeController.shared.scheduleQueueSync() } } }
+    @Published private(set) var queue: [MediaItem] = [] { didSet { Self.queueChangedForPage() } }
+    @Published private(set) var index = 0 { didSet { if index != oldValue { Self.queueChangedForPage() } } }
+
+    /// Avisa a la página de YouTube (Siguiente/Anterior de la pantalla bloqueada) de que la cola cambió.
+    /// Siempre después: al arrancar, el reproductor restaura la sesión antes de existir del todo y
+    /// llamar ahí a YouTubeController (que a su vez usa el reproductor) cerraba la app.
+    private static func queueChangedForPage() {
+        DispatchQueue.main.async { YouTubeController.shared.scheduleQueueSync() }
+    }
     /// "Reproduciendo desde…"
     @Published private(set) var context = ""
     @Published private(set) var isPlaying = false
@@ -52,7 +59,7 @@ final class Player: ObservableObject {
     @Published var repeatMode: RepeatMode {
         didSet {
             defaults.set(repeatMode.rawValue, forKey: "repeatMode")
-            YouTubeController.shared.scheduleQueueSync()
+            Self.queueChangedForPage()
         }
     }
     /// Al terminar la cola sigue con canciones parecidas (radio de YouTube Music).
@@ -61,7 +68,8 @@ final class Player: ObservableObject {
     @Published var videoMode: Bool {
         didSet {
             defaults.set(videoMode, forKey: "videoMode")
-            YouTubeController.shared.setAudioOnly(!videoMode)
+            let audioOnly = !videoMode
+            DispatchQueue.main.async { YouTubeController.shared.setAudioOnly(audioOnly) }
         }
     }
 
