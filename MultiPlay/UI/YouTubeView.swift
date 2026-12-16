@@ -43,12 +43,14 @@ struct YouTubeView: View {
                         } label: { Image(systemName: "house") }
                     }
                     ToolbarItem(placement: .principal) {
+                        let tint = yt.blockerActive ? Theme.accent : Color.orange
                         Label(shieldText, systemImage: yt.blockerActive ? "shield.lefthalf.filled" : "shield.slash")
-                            .font(.caption.bold())
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background((yt.blockerActive ? Color.green : Color.orange).opacity(0.18), in: Capsule())
-                            .foregroundStyle(yt.blockerActive ? .green : .orange)
+                            .background(tint.opacity(0.12), in: Capsule())
+                            .overlay(Capsule().strokeBorder(tint.opacity(0.6), lineWidth: 0.7))
+                            .foregroundStyle(tint)
                     }
                     ToolbarItemGroup(placement: .navigationBarTrailing) {
                         Menu {
@@ -107,6 +109,8 @@ private struct FavoritesSheet: View {
                 }
                 .onDelete { yt.removeFavorites(at: $0) }
             }
+            .scrollContentBackground(.hidden)
+            .auroraBackground()
             .navigationTitle("Favoritos")
             .toolbar { Button("Cerrar") { dismiss() } }
         }

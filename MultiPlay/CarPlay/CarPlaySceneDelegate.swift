@@ -112,6 +112,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             sections.append(CPListSection(items: rows(user.liked, from: "Canciones que te gustan"),
                                           header: "Me gusta", sectionIndexTitle: nil))
         }
+        let fromYouTube = user.youtubeHistory(limit: 20)
+        if !fromYouTube.isEmpty {
+            sections.append(CPListSection(items: rows(fromYouTube, from: "Desde YouTube"),
+                                          header: "Desde YouTube", sectionIndexTitle: nil))
+        }
         let favs = YouTubeController.shared.favorites.prefix(12).map { fav in
             item(fav.title, "Navegador de YouTube", "star.fill") { [weak self] in
                 YouTubeController.shared.load(urlString: fav.url, autoplay: true)

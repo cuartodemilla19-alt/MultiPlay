@@ -39,7 +39,7 @@ struct LibraryView: View {
                 .padding(.bottom, 24)
             }
             .refreshable { library.reload() }
-            .background(Theme.background.ignoresSafeArea())
+            .auroraBackground()
             .toolbar(.hidden, for: .navigationBar)
             .withMiniPlayer()
             .navigationDestination(for: LibraryRoute.self) { RouteView(route: $0) }
@@ -61,15 +61,9 @@ struct LibraryView: View {
     // MARK: - Cabecera y filtros
 
     private var header: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "waveform")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(.black)
-                .frame(width: 34, height: 34)
-                .background(Theme.gradient, in: Circle())
-            Text("Tu biblioteca")
-                .font(.title.bold())
-                .foregroundStyle(.white)
+        HStack(alignment: .bottom, spacing: 12) {
+            ScreenTitle(eyebrow: "\(user.playlists.count) playlists · \(user.liked.count) me gusta",
+                        title: "Biblioteca")
             Spacer()
             Menu {
                 Button {
@@ -85,9 +79,12 @@ struct LibraryView: View {
                 }
             } label: {
                 Image(systemName: "plus")
-                    .font(.title2.weight(.semibold))
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
+                    .background(Theme.surface, in: Circle())
+                    .overlay(Circle().strokeBorder(Theme.accentGradient, lineWidth: 0.9))
+                    .shadow(color: Theme.accent.opacity(0.35), radius: 8)
             }
         }
         .padding(.horizontal, 16)
@@ -146,6 +143,16 @@ struct LibraryView: View {
                     subtitle: "Historial · \(Theme.songs(user.recent.count))",
                     pinned: true) {
                     GradientTile(gradient: Theme.recentGradient, symbol: "clock.fill")
+                }
+            }
+            let youtube = user.youtubeHistory()
+            if !youtube.isEmpty {
+                NavigationLink(value: LibraryRoute.youtube) {
+                    row(title: "Escuchado en YouTube",
+                        subtitle: "Historial · \(Theme.songs(youtube.count))",
+                        pinned: true) {
+                        GradientTile(gradient: Theme.youtubeGradient, symbol: "play.rectangle.fill")
+                    }
                 }
             }
             ForEach(sortedPlaylists) { list in
@@ -231,27 +238,33 @@ struct LibraryView: View {
 
     private func row<Art: View>(title: String, subtitle: String, pinned: Bool,
                                 @ViewBuilder art: () -> Art) -> some View {
-        HStack(spacing: 12) {
-            art().frame(width: 64, height: 64)
+        HStack(spacing: 14) {
+            art()
+                .frame(width: 58, height: 58)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.body.weight(.semibold))
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     if pinned {
                         Image(systemName: "pin.fill")
-                            .font(.caption2)
+                            .font(.system(size: 9))
                             .foregroundStyle(Theme.accent)
                     }
                     Text(subtitle).lineLimit(1)
                 }
-                .font(.subheadline)
+                .font(.system(size: 13))
                 .foregroundStyle(Theme.secondaryText)
             }
             Spacer()
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.tertiaryText)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .contentShape(Rectangle())
     }
 
@@ -405,7 +418,7 @@ struct AccessCard: View {
         }
         .frame(maxWidth: .infinity)
         .padding(20)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .panel(cornerRadius: 16)
         .padding(.horizontal, 16)
     }
 }

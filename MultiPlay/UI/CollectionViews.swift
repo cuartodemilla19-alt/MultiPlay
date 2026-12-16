@@ -54,6 +54,12 @@ struct RouteView: View {
             RadioView()
         case .spotify:
             SpotifyView()
+        case .youtube:
+            ItemCollectionView(title: "Escuchado en YouTube",
+                               items: user.youtubeHistory(),
+                               gradient: Theme.youtubeGradient,
+                               symbol: "play.rectangle.fill",
+                               emptyText: "Lo que escuches en YouTube, desde Buscar o desde la pestaña YouTube, aparecerá aquí.")
         }
     }
 }
@@ -73,24 +79,36 @@ struct CollectionHeader<Art: View, Extra: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            let radius: CGFloat = circleArt ? 110 : 24
             art()
-                .frame(width: 230, height: 230)
-                .clipShape(RoundedRectangle(cornerRadius: circleArt ? 115 : 6, style: .continuous))
-                .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
+                .frame(width: 220, height: 220)
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+                .background {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(tint)
+                        .blur(radius: 36)
+                        .opacity(0.8)
+                }
                 .frame(maxWidth: .infinity)
-                .padding(.top, 8)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
             Text(title)
-                .font(.title.bold())
+                .font(.system(size: 28, weight: .semibold))
+                .tracking(-0.5)
                 .foregroundStyle(.white)
                 .lineLimit(2)
-            Text(subtitle)
-                .font(.subheadline)
-                .foregroundStyle(Theme.secondaryText)
-            HStack(spacing: 18) {
+            Eyebrow(text: subtitle, color: Theme.secondaryText)
+            HStack(spacing: 14) {
                 extra()
                 Spacer()
                 Button(action: onShuffle) {
-                    Image(systemName: "shuffle").font(.title2).foregroundStyle(.white)
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Theme.surface, in: Circle())
+                        .overlay(Circle().strokeBorder(Theme.hairline, lineWidth: 0.6))
                 }
                 .buttonStyle(.plain)
                 .disabled(!canPlay)
@@ -102,7 +120,7 @@ struct CollectionHeader<Art: View, Extra: View>: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .background(
-            LinearGradient(colors: [tint, Theme.background], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [tint.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom)
                 .padding(.top, -400)
         )
     }
@@ -194,7 +212,7 @@ struct LocalCollectionView: View {
             }
             .padding(.bottom, 24)
         }
-        .background(Theme.background.ignoresSafeArea())
+        .auroraBackground()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .withMiniPlayer()
@@ -304,7 +322,7 @@ struct ItemCollectionView: View {
             }
             .padding(.bottom, 24)
         }
-        .background(Theme.background.ignoresSafeArea())
+        .auroraBackground()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .withMiniPlayer()
@@ -330,7 +348,7 @@ struct PlaylistView: View {
             Text("Esta playlist ya no existe.")
                 .foregroundStyle(Theme.secondaryText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Theme.background.ignoresSafeArea())
+                .auroraBackground()
         }
     }
 
@@ -413,7 +431,7 @@ struct PlaylistView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .environment(\.editMode, .constant(editing ? .active : .inactive))
-        .background(Theme.background.ignoresSafeArea())
+        .auroraBackground()
         .navigationTitle(list.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -516,7 +534,7 @@ struct AddSongsSheet: View {
                         }
                     }
                     .padding(10)
-                    .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .panel(cornerRadius: 12)
                     .padding(.horizontal, 16)
                 }
                 List {
@@ -539,7 +557,7 @@ struct AddSongsSheet: View {
                 .scrollContentBackground(.hidden)
             }
             .padding(.top, 8)
-            .background(Theme.background.ignoresSafeArea())
+            .auroraBackground()
             .navigationTitle("Añadir a «\(user.playlist(playlistID)?.name ?? "playlist")»")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -689,7 +707,7 @@ struct AddLinkSheet: View {
                     .tint(.white)
                 }
                 .padding(10)
-                .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .panel(cornerRadius: 12)
 
                 if loading {
                     HStack { Spacer(); ProgressView().tint(.white); Spacer() }
@@ -760,7 +778,7 @@ struct AddLinkSheet: View {
                 Spacer()
             }
             .padding(16)
-            .background(Theme.background.ignoresSafeArea())
+            .auroraBackground()
             .navigationTitle("Añadir enlace")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -816,7 +834,7 @@ struct RadioView: View {
                         .submitLabel(.search)
                 }
                 .padding(10)
-                .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .panel(cornerRadius: 12)
                 .padding(.bottom, 12)
 
                 if !favorites.isEmpty && query.isEmpty {
@@ -850,7 +868,7 @@ struct RadioView: View {
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.immediately)
-        .background(Theme.background.ignoresSafeArea())
+        .auroraBackground()
         .navigationTitle("Radio en directo")
         .navigationBarTitleDisplayMode(.inline)
         .withMiniPlayer()

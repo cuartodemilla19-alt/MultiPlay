@@ -534,10 +534,61 @@ final class YouTubeController: NSObject, ObservableObject {
             fetchArtwork(art)
         }
         if playing && !wasPlaying { AudioRouter.shared.activate(.browser) }
+        trackBrowserListening(vid: vid, playing: playing, ad: ad, duration: d)
         if AudioRouter.shared.active == .browser,
            isPlaying != wasPlaying || title != oldTitle || Date().timeIntervalSince(lastPublish) > 5 {
             publishBrowserNowPlaying()
         }
+    }
+
+    // MARK: - Lo que se escucha en el navegador va al historial y a las estadísticas
+
+    private var listenID: String?
+    private var listened: Double = 0
+    private var lastListenTick = Date()
+    private var listenRecorded = false
+    private var listenCounted = false
+
+    private func trackBrowserListening(vid: String, playing: Bool, ad: Bool, duration: Double) {
+        let now = Date()
+        let delta = min(max(now.timeIntervalSince(lastListenTick), 0), 1)
+        lastListenTick = now
+        guard playing, !ad, YouTubeSearch.isValidID(vid) else { return }
+        if vid != listenID {
+            listenID = vid
+            listened = 0
+            listenRecorded = false
+            listenCounted = false
+            return
+        }
+        listened += delta
+        // Unos segundos de margen para que la página haya actualizado título y artista.
+        guard listened >= 6, let item = listenItem(vid: vid, duration: duration) else { return }
+        let library = UserLibrary.shared
+        library.addListening(delta, for: item)
+        if !listenRecorded {
+            listenRecorded = true
+            library.addRecent(item)
+        }
+        if !listenCounted && (listened >= 30 || (duration > 0 && listened >= duration * 0.5)) {
+            listenCounted = true
+            library.countPlay(item)
+        }
+        if now.timeIntervalSince(lastListenSave) > 20 {
+            lastListenSave = now
+            library.saveStatsIfNeeded()
+        }
+    }
+
+    private var lastListenSave = Date()
+
+    private func listenItem(vid: String, duration: Double) -> MediaItem? {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        let channel = artist.replacingOccurrences(of: " - Topic", with: "")
+        return MediaItem(kind: .youtube, ref: vid, title: name, artist: channel,
+                         duration: duration.isFinite ? duration : 0,
+                         artwork: "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg")
     }
 
     private func applyPerVideoSettings(_ id: String) {

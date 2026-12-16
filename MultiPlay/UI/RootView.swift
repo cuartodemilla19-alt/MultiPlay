@@ -7,19 +7,19 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $app.tab) {
             HomeView()
-                .tabItem { Label("Inicio", systemImage: "house.fill") }
+                .tabItem { Label("Inicio", systemImage: "circle.hexagongrid") }
                 .tag(AppState.Tab.home)
             SearchView()
                 .tabItem { Label("Buscar", systemImage: "magnifyingglass") }
                 .tag(AppState.Tab.search)
             LibraryView()
-                .tabItem { Label("Tu biblioteca", systemImage: "books.vertical.fill") }
+                .tabItem { Label("Biblioteca", systemImage: "square.stack") }
                 .tag(AppState.Tab.library)
             YouTubeView()
-                .tabItem { Label("YouTube", systemImage: "play.rectangle.fill") }
+                .tabItem { Label("YouTube", systemImage: "play.rectangle") }
                 .tag(AppState.Tab.youtube)
         }
-        .tint(.white)
+        .tint(Theme.accent)
         .preferredColorScheme(.dark)
         .overlay(alignment: .bottom) {
             ToastOverlay().padding(.bottom, 128)
@@ -81,11 +81,13 @@ struct MiniPlayerView: View {
     private func card(_ info: PlaybackInfo) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                ArtworkView(image: info.artwork, placeholder: info.icon, cornerRadius: 4)
-                    .frame(width: 40, height: 40)
-                VStack(alignment: .leading, spacing: 1) {
+                ArtworkView(image: info.artwork, placeholder: info.icon, cornerRadius: 9)
+                    .frame(width: 42, height: 42)
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+                    .shadow(color: info.isPlaying ? Theme.accent.opacity(0.35) : .clear, radius: 8)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(info.title)
-                        .font(.footnote.weight(.semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     HStack(spacing: 4) {
@@ -94,8 +96,8 @@ struct MiniPlayerView: View {
                             .foregroundStyle(info.color)
                         Text(info.notice ?? info.subtitle).lineLimit(1)
                     }
-                    .font(.caption)
-                    .foregroundStyle(info.isError ? Color.orange : Color.white.opacity(0.72))
+                    .font(.system(size: 12))
+                    .foregroundStyle(info.isError ? Color.orange : Theme.secondaryText)
                 }
                 .offset(x: dragX)
                 Spacer(minLength: 6)
@@ -114,29 +116,42 @@ struct MiniPlayerView: View {
                 Button { router.togglePlayPause() } label: {
                     Group {
                         if info.engine == .player && player.isBuffering && !player.isPlaying && !player.isError {
-                            ProgressView().tint(.white)
+                            ProgressView().tint(Theme.accent)
                         } else {
                             Image(systemName: info.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.title3)
-                                .foregroundStyle(.white)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.black.opacity(0.85))
+                                .frame(width: 34, height: 34)
+                                .background(Circle().fill(Color.white))
+                                .shadow(color: Theme.accent.opacity(info.isPlaying ? 0.5 : 0), radius: 8)
                         }
                     }
-                    .frame(width: 40, height: 40)
+                    .frame(width: 42, height: 42)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
             .padding(.leading, 8)
-            .padding(.trailing, 4)
-            .padding(.vertical, 7)
+            .padding(.trailing, 6)
+            .padding(.vertical, 8)
             progressLine(info)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 1)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 2)
         }
-        .background(ArtworkPalette.color(for: info.artwork), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .padding(.horizontal, 8)
-        .padding(.bottom, 4)
+        .background {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                LinearGradient(colors: [ArtworkPalette.color(for: info.artwork).opacity(0.55),
+                                        Theme.background.opacity(0.35)],
+                               startPoint: .leading, endPoint: .trailing)
+            }
+            .environment(\.colorScheme, .dark)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.55), radius: 18, y: 8)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
         .contentShape(Rectangle())
         .onTapGesture { app.showNowPlaying = true }
         .gesture(

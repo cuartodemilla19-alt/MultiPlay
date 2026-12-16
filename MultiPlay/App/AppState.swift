@@ -47,6 +47,7 @@ enum LibraryRoute: Hashable {
     case stats
     case radio
     case spotify
+    case youtube
 }
 
 /// Diálogos de texto con UIKit: funcionan encima de cualquier hoja o pantalla completa.
@@ -102,21 +103,26 @@ enum Prompt {
     }
 }
 
-/// Aspecto de las barras del sistema (oscuro, estilo reproductor profesional).
+/// Aspecto de las barras del sistema: cristal oscuro, bordes finos y acento cian.
 enum Appearance {
+    static let accent = UIColor(red: 0.36, green: 0.92, blue: 1.0, alpha: 1)
+
     static func configure() {
-        let background = UIColor(red: 0.071, green: 0.071, blue: 0.071, alpha: 1)
+        let blur = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        let hairline = UIColor(white: 1, alpha: 0.08)
 
         let tab = UITabBarAppearance()
-        tab.configureWithOpaqueBackground()
-        tab.backgroundColor = UIColor(white: 0.035, alpha: 1)
-        tab.shadowColor = .clear
+        tab.configureWithDefaultBackground()
+        tab.backgroundEffect = blur
+        tab.backgroundColor = UIColor(red: 0.02, green: 0.025, blue: 0.035, alpha: 0.72)
+        tab.shadowColor = hairline
         let item = UITabBarItemAppearance()
-        let dim = UIColor(white: 0.62, alpha: 1)
+        let dim = UIColor(white: 1, alpha: 0.42)
+        let font = UIFont.systemFont(ofSize: 10, weight: .medium)
         item.normal.iconColor = dim
-        item.normal.titleTextAttributes = [.foregroundColor: dim]
-        item.selected.iconColor = .white
-        item.selected.titleTextAttributes = [.foregroundColor: UIColor.white]
+        item.normal.titleTextAttributes = [.foregroundColor: dim, .font: font]
+        item.selected.iconColor = accent
+        item.selected.titleTextAttributes = [.foregroundColor: accent, .font: font]
         tab.stackedLayoutAppearance = item
         tab.inlineLayoutAppearance = item
         tab.compactInlineLayoutAppearance = item
@@ -124,16 +130,24 @@ enum Appearance {
         UITabBar.appearance().scrollEdgeAppearance = tab
 
         let nav = UINavigationBarAppearance()
-        nav.configureWithOpaqueBackground()
-        nav.backgroundColor = background
-        nav.shadowColor = .clear
+        nav.configureWithDefaultBackground()
+        nav.backgroundEffect = blur
+        nav.backgroundColor = UIColor(red: 0.027, green: 0.031, blue: 0.045, alpha: 0.6)
+        nav.shadowColor = hairline
         nav.titleTextAttributes = [.foregroundColor: UIColor.white,
-                                   .font: UIFont.systemFont(ofSize: 17, weight: .bold)]
+                                   .font: UIFont.systemFont(ofSize: 16, weight: .semibold)]
         nav.largeTitleTextAttributes = [.foregroundColor: UIColor.white,
-                                        .font: UIFont.systemFont(ofSize: 32, weight: .heavy)]
+                                        .font: UIFont.systemFont(ofSize: 30, weight: .semibold)]
+        let edge = UINavigationBarAppearance()
+        edge.configureWithTransparentBackground()
+        edge.titleTextAttributes = nav.titleTextAttributes
+        edge.largeTitleTextAttributes = nav.largeTitleTextAttributes
         UINavigationBar.appearance().standardAppearance = nav
-        UINavigationBar.appearance().scrollEdgeAppearance = nav
+        UINavigationBar.appearance().scrollEdgeAppearance = edge
         UINavigationBar.appearance().compactAppearance = nav
         UINavigationBar.appearance().tintColor = .white
+
+        UISlider.appearance().minimumTrackTintColor = accent
+        UISwitch.appearance().onTintColor = accent
     }
 }

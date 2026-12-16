@@ -148,12 +148,23 @@ struct GradientTile: View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(gradient)
             .overlay {
+                // Brillo suave arriba a la izquierda, como un cristal.
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.22), .clear],
+                                         startPoint: .topLeading, endPoint: .center))
+            }
+            .overlay {
                 GeometryReader { geo in
                     Image(systemName: symbol)
-                        .font(.system(size: min(geo.size.width, geo.size.height) * 0.38, weight: .bold))
+                        .font(.system(size: min(geo.size.width, geo.size.height) * 0.36, weight: .medium))
                         .foregroundStyle(.white)
+                        .shadow(color: .white.opacity(0.35), radius: 6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
             }
     }
 }
@@ -183,12 +194,18 @@ struct ItemRow: View {
                             .foregroundStyle(isCurrent ? Theme.accent : Theme.secondaryText)
                             .frame(width: 26)
                     } else {
-                        ItemArtwork(item: item, cornerRadius: item.isLive ? 25 : 4)
+                        ItemArtwork(item: item, cornerRadius: item.isLive ? 25 : 8)
                             .frame(width: 50, height: 50)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: item.isLive ? 25 : 8, style: .continuous)
+                                    .strokeBorder(isCurrent ? Theme.accent.opacity(0.8) : Theme.hairline,
+                                                  lineWidth: isCurrent ? 1 : 0.6)
+                            }
+                            .shadow(color: isCurrent ? Theme.accent.opacity(0.45) : .clear, radius: 8)
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.title)
-                            .font(.body.weight(.medium))
+                            .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(isCurrent ? Theme.accent : Color.white)
                             .lineLimit(1)
                         HStack(spacing: 4) {
@@ -202,7 +219,7 @@ struct ItemRow: View {
                                 .foregroundStyle(item.kind.color)
                             Text(number == nil ? item.subtitle : item.artist)
                         }
-                        .font(.subheadline)
+                        .font(.system(size: 13))
                         .foregroundStyle(Theme.secondaryText)
                         .lineLimit(1)
                     }
@@ -210,13 +227,17 @@ struct ItemRow: View {
                     if isCurrent {
                         EqualizerBars(animating: player.isPlaying)
                     } else if item.isLive {
-                        Text("EN DIRECTO")
-                            .font(.system(size: 9, weight: .heavy))
+                        Text("LIVE")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .tracking(1.2)
                             .foregroundStyle(item.kind.color)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .overlay(Capsule().strokeBorder(item.kind.color.opacity(0.6), lineWidth: 0.7))
                     } else if item.duration > 0 {
                         Text(Theme.time(item.duration))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(Theme.secondaryText)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(Theme.tertiaryText)
                     }
                 }
                 .padding(.vertical, 5)
@@ -346,15 +367,22 @@ struct ItemMenuItems: View {
 
 // MARK: - Piezas de diseño
 
-/// Título de sección grande.
+/// Título de sección.
 struct SectionTitle: View {
     let text: String
+    var eyebrow: String? = nil
+
     var body: some View {
-        Text(text)
-            .font(.title2.bold())
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
+        VStack(alignment: .leading, spacing: 3) {
+            if let eyebrow { Eyebrow(text: eyebrow) }
+            Text(text)
+                .font(.system(size: 21, weight: .semibold))
+                .tracking(-0.3)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
     }
 }
 
@@ -364,21 +392,26 @@ struct MediaCard<Art: View>: View {
     let subtitle: String
     var width: CGFloat = 148
     var circle = false
+    /// Proporción ancho/alto de la imagen (1 = cuadrada, 16/9 = vídeo).
+    var aspect: CGFloat = 1
     @ViewBuilder let art: () -> Art
 
     var body: some View {
-        VStack(alignment: circle ? .center : .leading, spacing: 8) {
+        let radius = circle ? width / 2 : 14
+        VStack(alignment: circle ? .center : .leading, spacing: 9) {
             art()
-                .frame(width: width, height: width)
-                .clipShape(RoundedRectangle(cornerRadius: circle ? width / 2 : 6, style: .continuous))
-                .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+                .frame(width: width, height: circle ? width : width / aspect)
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Theme.hairline, lineWidth: 0.6))
+                .shadow(color: .black.opacity(0.5), radius: 14, y: 8)
             VStack(alignment: circle ? .center : .leading, spacing: 2) {
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(Theme.secondaryText)
                     .lineLimit(1)
             }
@@ -387,32 +420,35 @@ struct MediaCard<Art: View>: View {
     }
 }
 
-/// Tarjeta de color de un género musical.
+/// Tarjeta de un género: cristal oscuro con un halo del color del género.
 struct GenreCard: View {
     let genre: Theme.Genre
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            genre.color
+            Theme.surface
+            RadialGradient(colors: [genre.color.opacity(0.85), genre.color.opacity(0.15), .clear],
+                           center: .bottomTrailing, startRadius: 4, endRadius: 170)
             Image(systemName: genre.symbol)
-                .font(.system(size: 50, weight: .bold))
-                .foregroundStyle(.white.opacity(0.88))
-                .rotationEffect(.degrees(20))
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(.white.opacity(0.92))
+                .shadow(color: genre.color, radius: 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .offset(x: 8, y: 6)
+                .padding(12)
             Text(genre.title)
-                .font(.headline.bold())
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .padding(12)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
         .contentShape(Rectangle())
     }
 }
 
-/// Botón de reproducir grande y redondo.
+/// Botón de reproducir: círculo con el degradado de la app y un brillo suave.
 struct PlayCircleButton: View {
     let isPlaying: Bool
     var size: CGFloat = 54
@@ -421,20 +457,21 @@ struct PlayCircleButton: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                Circle().fill(Theme.accent)
+                Circle().fill(Theme.gradient)
+                Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.8)
                 Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: size * 0.4, weight: .bold))
-                    .foregroundStyle(.black)
+                    .font(.system(size: size * 0.38, weight: .semibold))
+                    .foregroundStyle(.black.opacity(0.85))
                     .offset(x: isPlaying ? 0 : size * 0.04)
             }
             .frame(width: size, height: size)
-            .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+            .shadow(color: Theme.accent.opacity(0.45), radius: 16)
         }
         .buttonStyle(.plain)
     }
 }
 
-/// Píldora de filtro.
+/// Píldora de filtro: contorno de neón cuando está elegida.
 struct Chip: View {
     let title: String
     let selected: Bool
@@ -443,13 +480,17 @@ struct Chip: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 14)
+                .font(.system(size: 14, weight: .medium))
+                .padding(.horizontal, 15)
                 .padding(.vertical, 7)
-                .foregroundStyle(selected ? Color.black : Color.white)
-                .background(selected ? Theme.accent : Color.white.opacity(0.1), in: Capsule())
+                .foregroundStyle(selected ? Theme.accent : Color.white.opacity(0.85))
+                .background(selected ? Theme.accent.opacity(0.14) : Color.white.opacity(0.05), in: Capsule())
+                .overlay(Capsule().strokeBorder(selected ? Theme.accent.opacity(0.85) : Theme.hairline,
+                                                lineWidth: selected ? 1 : 0.6))
+                .shadow(color: selected ? Theme.accent.opacity(0.35) : .clear, radius: 8)
         }
         .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.2), value: selected)
     }
 }
 
@@ -471,23 +512,30 @@ struct EqualizerBars: View {
             }
         }
         .frame(width: 16, height: 14, alignment: .bottom)
+        .shadow(color: color.opacity(0.6), radius: 4)
         .onAppear {
             withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { phase.toggle() }
         }
     }
 }
 
-/// Línea fina de progreso.
+/// Línea fina de progreso (con el degradado de la app si no se indica color).
 struct ProgressLine: View {
     let progress: Double
-    var color: Color = .white
-    var track: Color = Color.white.opacity(0.2)
+    var color: Color? = nil
+    var track: Color = Color.white.opacity(0.14)
 
     var body: some View {
         GeometryReader { geo in
+            let w = geo.size.width * min(max(progress, 0), 1)
             ZStack(alignment: .leading) {
                 Capsule().fill(track)
-                Capsule().fill(color).frame(width: geo.size.width * min(max(progress, 0), 1))
+                if let color {
+                    Capsule().fill(color).frame(width: w)
+                } else {
+                    Capsule().fill(Theme.accentGradient).frame(width: w)
+                        .shadow(color: Theme.accent.opacity(0.6), radius: 3)
+                }
             }
         }
         .frame(height: 2)
@@ -510,12 +558,14 @@ struct ScrubBar: View {
             GeometryReader { geo in
                 let width = max(geo.size.width, 1)
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.25)).frame(height: 4)
-                    Capsule().fill(Color.white).frame(width: width * fraction, height: 4)
+                    Capsule().fill(Color.white.opacity(0.14)).frame(height: 3)
+                    Capsule().fill(Theme.accentGradient).frame(width: width * fraction, height: 3)
+                        .shadow(color: Theme.accent.opacity(0.7), radius: 4)
                     Circle()
                         .fill(Color.white)
-                        .frame(width: dragging ? 16 : 12, height: dragging ? 16 : 12)
-                        .offset(x: width * fraction - (dragging ? 8 : 6))
+                        .frame(width: dragging ? 16 : 11, height: dragging ? 16 : 11)
+                        .shadow(color: Theme.accent.opacity(0.9), radius: dragging ? 10 : 6)
+                        .offset(x: width * fraction - (dragging ? 8 : 5.5))
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -537,8 +587,8 @@ struct ScrubBar: View {
                 Spacer()
                 Text(duration > 0 ? "-" + Theme.time(max(duration - value, 0)) : "--:--")
             }
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(Color.white.opacity(0.65))
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(Color.white.opacity(0.55))
         }
         .animation(.easeOut(duration: 0.15), value: dragging)
     }
@@ -550,14 +600,19 @@ struct ToastOverlay: View {
 
     var body: some View {
         if let text = app.toastText {
-            Text(text)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.black)
-                .multilineTextAlignment(.center)
+            HStack(spacing: 10) {
+                Circle().fill(Theme.accentGradient).frame(width: 6, height: 6)
+                    .shadow(color: Theme.accent, radius: 4)
+                Text(text)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.leading)
+            }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+                .padding(.vertical, 12)
+                .glass(cornerRadius: 14)
+                .environment(\.colorScheme, .dark)
+                .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
                 .padding(.horizontal, 24)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .allowsHitTesting(false)

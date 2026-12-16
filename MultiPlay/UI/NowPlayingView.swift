@@ -35,14 +35,24 @@ struct NowPlayingView: View {
                 VideoSurface()
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+                    .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
             } else {
-                ArtworkView(image: info?.artwork, placeholder: info?.icon ?? "music.note", cornerRadius: 8)
+                ArtworkView(image: info?.artwork, placeholder: info?.icon ?? "music.note", cornerRadius: 22)
                     .aspectRatio(1, contentMode: .fit)
                     .frame(maxWidth: 360)
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+                    .background {
+                        // Halo de luz con el color de la carátula.
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(ArtworkPalette.color(for: info?.artwork))
+                            .blur(radius: 40)
+                            .opacity(playing ? 0.9 : 0.35)
+                            .scaleEffect(0.92)
+                    }
                     .scaleEffect(playing || info == nil ? 1 : 0.9)
-                    .shadow(color: .black.opacity(0.45), radius: 24, y: 14)
+                    .shadow(color: .black.opacity(0.4), radius: 24, y: 14)
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: playing)
                     .gesture(
                         DragGesture(minimumDistance: 30).onEnded { g in
@@ -66,10 +76,13 @@ struct NowPlayingView: View {
         .padding(.bottom, 14)
         .foregroundStyle(.white)
         .background(
-            LinearGradient(colors: [ArtworkPalette.color(for: info?.artwork), Theme.background],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
-                .animation(.easeInOut(duration: 0.6), value: info?.title)
+            ZStack {
+                AuroraBackground(tint: ArtworkPalette.color(for: info?.artwork))
+                LinearGradient(colors: [ArtworkPalette.color(for: info?.artwork).opacity(0.45), .clear],
+                               startPoint: .top, endPoint: .center)
+                    .ignoresSafeArea()
+            }
+            .animation(.easeInOut(duration: 0.6), value: info?.title)
         )
         .preferredColorScheme(.dark)
         .sheet(item: $panel) { p in
@@ -94,13 +107,10 @@ struct NowPlayingView: View {
                     .frame(width: 40, height: 40)
             }
             Spacer()
-            VStack(spacing: 2) {
-                Text("REPRODUCIENDO DESDE")
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(1.2)
-                    .foregroundStyle(.white.opacity(0.7))
+            VStack(spacing: 3) {
+                Eyebrow(text: "Reproduciendo desde", color: .white.opacity(0.55))
                 Text(info?.context ?? "MultiPlay")
-                    .font(.footnote.weight(.bold))
+                    .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
             }
             Spacer()
@@ -133,7 +143,8 @@ struct NowPlayingView: View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(info?.title ?? "Nada en reproducción")
-                    .font(.title2.bold())
+                    .font(.system(size: 23, weight: .semibold))
+                    .tracking(-0.3)
                     .lineLimit(1)
                 HStack(spacing: 5) {
                     if let info {
@@ -186,7 +197,8 @@ struct NowPlayingView: View {
                     .frame(height: 4)
                 HStack(spacing: 6) {
                     Circle().fill(Color.red).frame(width: 7, height: 7)
-                    Text("EN DIRECTO").font(.caption2.weight(.heavy))
+                        .shadow(color: .red, radius: 4)
+                    Eyebrow(text: "En directo", color: .white.opacity(0.85))
                     Spacer()
                 }
                 .foregroundStyle(.white.opacity(0.8))
@@ -238,26 +250,33 @@ struct NowPlayingView: View {
             .opacity(isPlayer ? 1 : 0.35)
             Spacer()
             Button { router.previous() } label: {
-                Image(systemName: "backward.end.fill").font(.system(size: 30))
+                Image(systemName: "backward.end.fill").font(.system(size: 26, weight: .light))
                     .frame(width: 54, height: 54)
             }
             Spacer()
             Button { router.togglePlayPause() } label: {
                 ZStack {
-                    Circle().fill(Color.white).frame(width: 70, height: 70)
+                    Circle()
+                        .fill(Theme.gradient)
+                        .frame(width: 74, height: 74)
+                        .shadow(color: Theme.accent.opacity(playing ? 0.6 : 0.25), radius: playing ? 22 : 10)
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.4), lineWidth: 0.8)
+                        .frame(width: 74, height: 74)
                     if isPlayer && player.isBuffering && !player.isPlaying && !player.isError {
                         ProgressView().tint(.black).scaleEffect(1.3)
                     } else {
                         Image(systemName: playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 30, weight: .bold))
-                            .foregroundStyle(.black)
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(.black.opacity(0.85))
                             .offset(x: playing ? 0 : 3)
                     }
                 }
+                .animation(.easeInOut(duration: 0.3), value: playing)
             }
             Spacer()
             Button { router.next() } label: {
-                Image(systemName: "forward.end.fill").font(.system(size: 30))
+                Image(systemName: "forward.end.fill").font(.system(size: 26, weight: .light))
                     .frame(width: 54, height: 54)
             }
             Spacer()
@@ -334,20 +353,23 @@ private struct ModeSwitch: View {
             option("Vídeo", selected: video) { video = true }
         }
         .padding(3)
-        .background(Color.white.opacity(0.12), in: Capsule())
+        .background(Color.white.opacity(0.06), in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 0.6))
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: video)
     }
 
     private func option(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(selected ? Color.black : Color.white)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(selected ? Color.black.opacity(0.85) : Color.white.opacity(0.75))
                 .padding(.horizontal, 18)
                 .padding(.vertical, 6)
                 .background {
                     if selected {
-                        Capsule().fill(Color.white).matchedGeometryEffect(id: "mode", in: ns)
+                        Capsule().fill(Theme.gradient)
+                            .shadow(color: Theme.accent.opacity(0.5), radius: 8)
+                            .matchedGeometryEffect(id: "mode", in: ns)
                     }
                 }
         }
@@ -503,7 +525,7 @@ struct QueueSheet: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Theme.background.ignoresSafeArea())
+            .auroraBackground()
             .navigationTitle("Cola")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

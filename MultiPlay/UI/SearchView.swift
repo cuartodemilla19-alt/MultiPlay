@@ -44,9 +44,7 @@ struct SearchView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("Buscar")
-                        .font(.largeTitle.bold())
-                        .foregroundStyle(.white)
+                    ScreenTitle(eyebrow: "YouTube · Radio · iPhone · Enlaces", title: "Buscar")
                         .padding(.horizontal, 16)
                     searchField
                         .padding(.horizontal, 16)
@@ -65,7 +63,7 @@ struct SearchView: View {
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.immediately)
-            .background(Theme.background.ignoresSafeArea())
+            .auroraBackground()
             .toolbar(.hidden, for: .navigationBar)
             .withMiniPlayer()
             .navigationDestination(for: LibraryRoute.self) { RouteView(route: $0) }
@@ -90,12 +88,12 @@ struct SearchView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Color.black)
-            TextField("", text: $query, prompt: Text("Canciones, artistas, radios o un enlace").foregroundColor(Color(white: 0.4)))
-                .font(.body.weight(.medium))
-                .foregroundStyle(Color.black)
-                .tint(.black)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(focused ? Theme.accent : Theme.secondaryText)
+            TextField("", text: $query, prompt: Text("Canciones, artistas, radios o un enlace").foregroundColor(Theme.tertiaryText))
+                .font(.system(size: 16))
+                .foregroundStyle(Color.white)
+                .tint(Theme.accent)
                 .focused($focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
@@ -109,13 +107,18 @@ struct SearchView: View {
                     query = ""
                     focused = true
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color(white: 0.45))
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.tertiaryText)
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 46)
-        .background(Color.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(.horizontal, 14)
+        .frame(height: 50)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .strokeBorder(focused ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.hairline),
+                          lineWidth: focused ? 1 : 0.6))
+        .shadow(color: focused ? Theme.accent.opacity(0.3) : .clear, radius: 12)
+        .animation(.easeOut(duration: 0.2), value: focused)
     }
 
     // MARK: - Sin búsqueda: recientes y géneros

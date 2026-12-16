@@ -238,16 +238,33 @@ final class UserLibrary: ObservableObject {
         return result
     }
 
+    /// Todo lo escuchado en YouTube (en el reproductor o en la pestaña YouTube):
+    /// primero lo más reciente y después lo más escuchado.
+    func youtubeHistory(limit: Int = 100) -> [MediaItem] {
+        var seen = Set<String>()
+        var result: [MediaItem] = []
+        let candidates = recent.filter { $0.kind == .youtube }
+            + topItems.map(\.item).filter { $0.kind == .youtube }
+        for item in candidates where !isHidden(item) && seen.insert(item.id).inserted {
+            result.append(item)
+            if result.count >= limit { break }
+        }
+        return result
+    }
+
     var topArtists: [(name: String, seconds: Double)] {
         stats.artistSeconds.sorted(by: { $0.value > $1.value })
             .map { entry -> (name: String, seconds: Double) in (name: entry.key, seconds: entry.value) }
     }
 
     func seconds(lastDays n: Int) -> Double {
-        (0..<n).reduce(0) { total, back in
-            let day = Calendar.current.date(byAdding: .day, value: -back, to: Date()) ?? Date()
-            return total + (stats.daySeconds[Self.dayKey(day)] ?? 0)
-        }
+        (0..<n).reduce(0) { $0 + seconds(onDayBack: $1) }
+    }
+
+    /// Segundos escuchados hace `back` días (0 = hoy).
+    func seconds(onDayBack back: Int) -> Double {
+        let day = Calendar.current.date(byAdding: .day, value: -back, to: Date()) ?? Date()
+        return stats.daySeconds[Self.dayKey(day)] ?? 0
     }
 
     // MARK: - Guardado

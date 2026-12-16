@@ -24,7 +24,7 @@ struct EqualizerView: View {
                 .padding(16)
                 .padding(.bottom, 20)
             }
-            .background(Theme.background.ignoresSafeArea())
+            .auroraBackground()
             .navigationTitle("Ecualizador")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -45,7 +45,7 @@ struct EqualizerView: View {
         }
         .tint(Theme.accent)
         .padding(14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .panel(cornerRadius: 16)
     }
 
     private var presets: some View {
@@ -110,7 +110,7 @@ struct EqualizerView: View {
             .opacity(effects.enabled ? 1 : 0.45)
         }
         .padding(14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .panel(cornerRadius: 16)
         .disabled(!effects.enabled)
     }
 
@@ -172,7 +172,7 @@ struct EqualizerView: View {
         }
         .tint(Theme.accent)
         .padding(14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .panel(cornerRadius: 16)
     }
 
     private var youtubeSection: some View {
@@ -184,7 +184,7 @@ struct EqualizerView: View {
             .tint(Theme.accent)
         }
         .padding(14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .panel(cornerRadius: 16)
     }
 
     private func setting(_ title: String, _ detail: String) -> some View {
@@ -365,7 +365,7 @@ struct StatsView: View {
             .padding(16)
             .padding(.bottom, 24)
         }
-        .background(Theme.background.ignoresSafeArea())
+        .auroraBackground()
         .navigationTitle("Tus estadísticas")
         .navigationBarTitleDisplayMode(.inline)
         .withMiniPlayer()
@@ -411,7 +411,7 @@ struct StatsView: View {
             .frame(height: 130, alignment: .bottom)
         }
         .padding(14)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .panel(cornerRadius: 16)
     }
 }
 
@@ -494,7 +494,7 @@ struct SettingsView: View {
             }
             .tint(Theme.accent)
             .scrollContentBackground(.hidden)
-            .background(Theme.background.ignoresSafeArea())
+            .auroraBackground()
             .navigationTitle("Ajustes")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
