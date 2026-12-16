@@ -230,6 +230,13 @@ final class YouTubeController: NSObject, ObservableObject {
         // Lo que se cargue a partir de ahora en la página ya no nace "en espera" (la precarga de Buscar
         // lo dejaba así y, si la página se recargaba, la canción volvía pausada y en silencio).
         if autoplay && scriptsHold { installScripts(hold: false) }
+        if autoplay && isInBackground {
+            DiagLog.shared.add("Cargando «\(item.title)» con la pantalla bloqueada")
+            keepAwake(for: 25)
+        }
+        lastWantTime = 0
+        lastWantDuration = 0
+        scheduleQueueSync()
         let start = max(0, Int(startAt))
         let method = autoplay ? "loadVideoById" : "cueVideoById"
         let release = autoplay ? Self.releaseHold : ""
@@ -247,6 +254,9 @@ final class YouTubeController: NSObject, ObservableObject {
             """
             self.webView.evaluateJavaScript(script) { [weak self] result, _ in
                 guard let self, self.nativeID == id else { return }
+                if self.isInBackground {
+                    DiagLog.shared.add("Cambio de canción en la misma página: \((result as? String) ?? "sin respuesta")")
+                }
                 guard (result as? String) != "ok" else { return }
                 // La página de ese vídeo aún está cargando: se arrancará al terminar.
                 if self.webView.isLoading, self.webView.url?.absoluteString.contains("v=\(id)") == true {
@@ -280,6 +290,7 @@ final class YouTubeController: NSObject, ObservableObject {
         awaitingStart = false
         holdActive = false
         silencePage()
+        scheduleQueueSync()
     }
 
     /// La página deja de tener el audio: se pausa, queda "en espera" (si arranca sola se
@@ -318,8 +329,150 @@ final class YouTubeController: NSObject, ObservableObject {
 
     func seekBackend(to s: Double) {
         guard s.isFinite else { return }
+        DiagLog.shared.add(String(format: "Mover la canción a %.0f s", s))
+        keepAwake(for: 15)
         js("(function(){var p=document.getElementById('movie_player');if(p&&p.seekTo){p.seekTo(\(s),true);}" +
            "else{var v=document.querySelector('video');if(v){v.currentTime=\(s);}}})();")
+        verifySeek(to: s, id: nativeID)
+    }
+
+    /// Si a los 2,5 s el vídeo no se ha movido (YouTube no atendió la orden), se mueve el vídeo directamente.
+    private func verifySeek(to s: Double, id: String?) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self, self.nativeID == id else { return }
+            self.webView.evaluateJavaScript("(function(){var v=document.querySelector('video');return v?v.currentTime:-1;})()") { [weak self] value, _ in
+                guard let self, self.nativeID == id else { return }
+                let t = (value as? Double) ?? (value as? NSNumber)?.doubleValue ?? -1
+                guard t >= 0, abs(t - s) > 4 else {
+                    DiagLog.shared.add(String(format: "La canción está en %.0f s", t))
+                    return
+                }
+                DiagLog.shared.add(String(format: "Sigue en %.0f s: se mueve el vídeo directamente", t))
+                self.keepAwake(for: 15)
+                self.js("(function(){var v=document.querySelector('video');if(v){v.currentTime=\(s);}})();")
+            }
+        }
+    }
+
+    // MARK: - Pantalla bloqueada: la página conoce la cola
+
+    /// Lo último que se mandó a la página como window.__mpQueue (se reinicia al cargar otra página).
+    private var lastQueueJSON = ""
+    private var queueSyncPending = false
+    /// Canción que la página cargó ella sola (Siguiente/Anterior) y cuándo.
+    private var pageLoadedID = ""
+    private var pageHandledAt = Date.distantPast
+    /// Último punto conocido de la canción pedida (para saber si YouTube cambió de vídeo al acabar).
+    private var lastWantTime: Double = 0
+    private var lastWantDuration: Double = 0
+
+    /// Se junta en una sola actualización todo lo que cambie la cola en el mismo momento.
+    func scheduleQueueSync() {
+        guard !queueSyncPending else { return }
+        queueSyncPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.queueSyncPending = false
+            self.syncPageQueue()
+        }
+    }
+
+    /// Le dice a la página qué canciones de YouTube van antes y después de la actual, para que
+    /// Siguiente/Anterior de la pantalla bloqueada funcionen aunque la app esté dormida.
+    func syncPageQueue() {
+        var queue: [String: Any]?
+        if AudioRouter.shared.active == .browser {
+            queue = ["app": false]
+        } else if let id = nativeID, Player.shared.current?.ref == id {
+            let n = Player.shared.pageNeighbors
+            var q: [String: Any] = ["app": true, "restart": n.restart]
+            if let next = n.next { q["next"] = pageEntry(next) }
+            if let prev = n.prev { q["prev"] = pageEntry(prev) }
+            queue = q
+        }
+        var json = "null"
+        if let queue, let data = try? JSONSerialization.data(withJSONObject: queue, options: [.sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            json = text
+        }
+        guard json != lastQueueJSON else { return }
+        lastQueueJSON = json
+        js("window.__mpQueue = \(json);")
+    }
+
+    private func pageEntry(_ item: MediaItem) -> [String: Any] {
+        ["id": item.ref,
+         "meta": ["title": item.title, "artist": item.artist, "album": item.album, "artwork": item.artwork]]
+    }
+
+    // MARK: - Canción o vídeo (pestaña YouTube)
+
+    /// En modo Canción la pestaña YouTube muestra la carátula en lugar del vídeo (como YouTube Music).
+    private(set) var audioOnly = !UserDefaults.standard.bool(forKey: "videoMode")
+
+    func setAudioOnly(_ on: Bool) {
+        audioOnly = on
+        applyAudioOnly()
+    }
+
+    private func applyAudioOnly() {
+        js("window.__mpAudioOnly && window.__mpAudioOnly(\(audioOnly));")
+    }
+
+    // MARK: - Pantalla bloqueada: mantener la página despierta
+
+    /// Con la pantalla bloqueada iOS puede congelar la página de YouTube en cuanto deja de sonar.
+    /// Play y pausa son instantáneos, pero pasar de canción o mover la barra necesita que YouTube
+    /// siga trabajando unos segundos (descargar otra canción u otro punto). Mientras hay una
+    /// llamada a la página sin terminar, WebKit la mantiene activa: se encadenan llamadas de ~1 s.
+    private var awakeUntil = Date.distantPast
+    private var awakeRunning = false
+    private var lastAwakeError = Date.distantPast
+    private(set) var awakeTicks = 0
+    /// Solo para las pruebas: se comporta como con la pantalla bloqueada.
+    var simulateBackgroundForTesting = false
+
+    var isInBackground: Bool {
+        simulateBackgroundForTesting || UIApplication.shared.applicationState != .active
+    }
+
+    private var youtubeInUse: Bool {
+        switch AudioRouter.shared.active {
+        case .browser: return true
+        case .player: return nativeID != nil
+        case .spotify: return false
+        }
+    }
+
+    /// Mantiene la página despierta al menos `seconds` (tras una orden de la pantalla bloqueada).
+    func keepAwake(for seconds: TimeInterval) {
+        awakeUntil = max(awakeUntil, Date().addingTimeInterval(seconds))
+        pumpAwake()
+    }
+
+    private func pumpAwake() {
+        guard !awakeRunning, isInBackground, youtubeInUse,
+              pagePlaying || awaitingStart || Date() < awakeUntil else { return }
+        awakeRunning = true
+        let started = Date()
+        webView.callAsyncJavaScript("await new Promise(function (r) { setTimeout(r, 900); }); return 1;",
+                                    arguments: [:], in: nil, in: .defaultClient) { [weak self] result in
+            guard let self else { return }
+            self.awakeRunning = false
+            self.awakeTicks += 1
+            let took = Date().timeIntervalSince(started)
+            if case .failure(let error) = result {
+                // Normal mientras se carga otra página; se anota como mucho una vez cada 30 s.
+                if Date().timeIntervalSince(self.lastAwakeError) > 30 {
+                    self.lastAwakeError = Date()
+                    DiagLog.shared.add("No se pudo mantener despierta la página: \(error.localizedDescription)")
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.pumpAwake() }
+                return
+            }
+            if took > 3 { DiagLog.shared.add(String(format: "La página estuvo congelada %.1f s", took)) }
+            self.pumpAwake()
+        }
     }
 
     /// Velocidad de reproducción (la elegida en Sonido).
@@ -383,6 +536,14 @@ final class YouTubeController: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
             guard let self, self.nativeID == id, self.awaitingStart, self.pageVideoID == id else { return }
             self.js(Self.releaseHold + Self.playScript)
+        }
+        // Con la pantalla bloqueada no se espera tanto: si la página no cambió de canción, se carga entera.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.isInBackground, self.nativeID == id, self.awaitingStart,
+                  self.pageVideoID != id else { return }
+            DiagLog.shared.add("La página no cambió de canción en 5 s: se carga la página del vídeo")
+            self.keepAwake(for: 25)
+            self.loadWatchPage(id, hold: false, start: 0)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             guard let self, self.nativeID == id, self.awaitingStart else { return }
@@ -459,6 +620,8 @@ final class YouTubeController: NSObject, ObservableObject {
 
     func browserSeek(to s: Double) {
         guard s.isFinite else { return }
+        DiagLog.shared.add(String(format: "Mover el vídeo a %.0f s (navegador)", s))
+        keepAwake(for: 15)
         js("(function(){var v=document.querySelector('video');if(v){v.currentTime=\(s);}})();")
         browserProgress.update(elapsed: s, duration: duration)
     }
@@ -508,7 +671,7 @@ final class YouTubeController: NSObject, ObservableObject {
 
     func receive(_ body: [String: Any]) {
         if let action = body["remote"] as? String {
-            handleRemoteCommand(action, time: body["time"] as? Double)
+            handleRemote(action, body: body)
             return
         }
         let playing = !(body["paused"] as? Bool ?? true)
@@ -542,6 +705,7 @@ final class YouTubeController: NSObject, ObservableObject {
 
         if let want = nativeID, let item = nativeItem {
             if vid == want {
+                if !ad { lastWantTime = t; lastWantDuration = d }
                 Player.shared.backendTime(.youtube, id: item.id, elapsed: t, duration: ad ? 0 : d)
                 if playing && !ad {
                     awaitingStart = false
@@ -566,11 +730,24 @@ final class YouTubeController: NSObject, ObservableObject {
                     Player.shared.backendFailed(.youtube, id: item.id, message: "YouTube: \(pageError)")
                 }
             } else if playing && !vid.isEmpty && !awaitingStart {
-                if userTouched {
+                let touchedAt = (body["gestureAt"] as? Double ?? 0) / 1000
+                let justTouched = Date().timeIntervalSince1970 - touchedAt < 3
+                let nearEnd = lastWantDuration > 30 && lastWantTime > lastWantDuration - 5
+                if vid == pageLoadedID, Date().timeIntervalSince(pageHandledAt) < 15 {
+                    // La página acaba de cambiar de canción (pantalla bloqueada) y la app se está poniendo al día.
+                } else if userTouched && !isInBackground && (justTouched || !nearEnd) {
                     // El usuario abrió otro vídeo en la página: pasa a modo navegador.
                     nativeID = nil
                     nativeItem = nil
                     AudioRouter.shared.activate(.browser)
+                } else if nearEnd && endedHandledFor != want {
+                    // YouTube pasó solo a un vídeo recomendado al acabar la canción: sigue la cola de la app
+                    // (antes se quedaba sonando "otra canción" o en pausa).
+                    DiagLog.shared.add("YouTube puso otro vídeo al acabar la canción: sigue la cola de Prisma")
+                    endedHandledFor = want
+                    js(Self.pauseScript)
+                    Player.shared.backendFinished(.youtube, id: item.id)
+                    return
                 } else {
                     // Reproducción automática de YouTube: la cola la decide la app.
                     js(Self.pauseScript)
@@ -734,6 +911,49 @@ final class YouTubeController: NSObject, ObservableObject {
     /// Botones de la pantalla bloqueada, auriculares o CarPlay que iOS entrega a la página
     /// (WebKit) en lugar de a la app: se aplican igual que si los recibiera la app, así
     /// la pausa es una pausa de verdad y no se confunde con la que hace iOS al bloquear.
+    private func handleRemote(_ action: String, body: [String: Any]) {
+        let router = AudioRouter.shared
+        let time = (body["time"] as? Double) ?? (body["time"] as? NSNumber)?.doubleValue
+        let handled = body["handled"] as? String
+        let sentAt = ((body["at"] as? Double) ?? (body["at"] as? NSNumber)?.doubleValue ?? 0) / 1000
+        let delay = sentAt > 0 ? Date().timeIntervalSince1970 - sentAt : 0
+        var line = "Botón de la pantalla bloqueada: \(action)"
+        if let time { line += String(format: " %.0f s", time) }
+        if let handled { line += " · hecho en la página (\(handled))" }
+        if let failed = body["failed"] as? String { line += " · error en la página: \(failed)" }
+        if delay > 1 { line += String(format: " · llegó %.1f s tarde", delay) }
+        DiagLog.shared.add(line + " · motor \(router.active)")
+        keepAwake(for: 20)
+        lastQueueJSON = ""
+
+        if let handled {
+            pageHandledAt = Date()
+            switch (action, handled) {
+            case ("seekto", _), (_, "restart"):
+                let t = handled == "restart" ? 0 : (time ?? 0)
+                if router.active == .browser {
+                    browserProgress.update(elapsed: t, duration: duration)
+                } else {
+                    Player.shared.notePageSeek(to: t)
+                }
+            case (_, "page"):
+                break
+            default:
+                pageLoadedID = handled
+                Player.shared.followPageTrack(ref: handled, forward: action == "nexttrack")
+            }
+            scheduleQueueSync()
+            return
+        }
+        // Una orden que llega con mucho retraso (la app estaba dormida) ya no vale: hacerla ahora
+        // cambiaría de canción o de punto cuando el usuario ya no lo espera.
+        if delay > 8, action != "pause", action != "stop" {
+            DiagLog.shared.add("Orden descartada por llegar tarde")
+            return
+        }
+        handleRemoteCommand(action, time: time)
+    }
+
     private func handleRemoteCommand(_ action: String, time: Double?) {
         let router = AudioRouter.shared
         switch action {
@@ -757,16 +977,19 @@ final class YouTubeController: NSObject, ObservableObject {
         wasPlayingBeforeBackground = pagePlaying &&
             ((engine == .player && nativeID != nil) || engine == .browser)
         js("window.__mpBackground = true;")
+        DiagLog.shared.add("Pantalla bloqueada o app en segundo plano (YouTube sonando: \(wasPlayingBeforeBackground))")
     }
 
     @objc private func appDidBecomeActive() {
         js("window.__mpBackground = false;")
+        DiagLog.shared.add("App abierta")
         endBackgroundTask()
     }
 
     /// iOS pausa los vídeos web al bloquear la pantalla: se reanudan varias veces
     /// durante los primeros segundos, con tiempo extra de ejecución en segundo plano.
     @objc private func appDidEnterBackground() {
+        pumpAwake()
         guard wasPlayingBeforeBackground else { return }
         endBackgroundTask()
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "YouTubeResume") { [weak self] in
@@ -805,6 +1028,10 @@ final class YouTubeController: NSObject, ObservableObject {
     fileprivate func pageFinishedLoading() {
         if loadError != nil { loadError = nil }
         if videoLayout { setVideoLayout(true) }
+        applyAudioOnly()
+        // Página nueva: no sabe nada de la cola todavía.
+        lastQueueJSON = ""
+        syncPageQueue()
         guard Date() < autoplayUntil else { return }
         // Da tiempo al reproductor de YouTube a inicializarse y lo arranca.
         for delay in [0.6, 1.6, 3.0, 5.0] {

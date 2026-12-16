@@ -75,6 +75,8 @@ enum YouTubeScripts {
         }
         if (touched || !wantsPlay()) return;
         if (window.__mpUserPause && now - window.__mpUserPause < 3000) return;
+        // Cambio de canción o salto en la barra: YouTube pausa un momento; no se reanuda la anterior.
+        if (window.__mpSwitching && now - window.__mpSwitching < 6000) return;
         setTimeout(function () {
           if (v.paused && !v.ended && wantsPlay()) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
         }, 60);
@@ -82,15 +84,62 @@ enum YouTubeScripts {
 
       // Botones de la pantalla bloqueada / auriculares / CarPlay que iOS entrega a la página:
       // la pausa se marca como del usuario (no se reanuda sola) y la app decide qué hacer.
+      // Con la pantalla bloqueada la app puede tardar en recibir el aviso (o iOS no deja arrancar
+      // otra canción desde fuera de la página): Siguiente, Anterior y la barra se hacen aquí mismo,
+      // dentro de la pulsación, y la app solo se pone al día. window.__mpQueue lo manda la app:
+      // { app: true, next: {id, meta}, prev: {id, meta} } (canción de la app) o { app: false }.
+      window.__mpQueue = null;
+      window.__mpSwitching = 0;
+      window.__mpLocalSeek = function (t) {
+        window.__mpSwitching = Date.now();
+        var p = document.getElementById('movie_player');
+        var v = document.querySelector('video');
+        if (p && p.seekTo) { p.seekTo(t, true); } else if (v) { v.currentTime = t; }
+        try { if (v) window.__mpSetPosition(v); } catch (e) {}
+      };
+      window.__mpLocalLoad = function (it) {
+        var p = document.getElementById('movie_player');
+        if (!it || !it.id || !p || !p.loadVideoById || location.pathname !== '/watch') return false;
+        window.__mpSwitching = Date.now();
+        window.__mpWant = true;
+        window.__mpHold = false;
+        try { if (p.isMuted && p.isMuted()) p.unMute(); } catch (e) {}
+        var v = document.querySelector('video');
+        if (v) { v.muted = false; v.__mpWasMuted = false; }
+        p.loadVideoById({ videoId: it.id, startSeconds: 0 });
+        try { if (it.meta) window.__mpSetMeta(it.meta); } catch (e) {}
+        return true;
+      };
       window.__mpRemote = function (action, details) {
-        if (action === 'pause' || action === 'stop') {
-          window.__mpWant = false;
-          window.__mpUserPause = Date.now();
-          var rv = document.querySelector('video');
-          if (rv && !rv.paused) rv.pause();
-        }
-        var m = { remote: action };
-        if (details && typeof details.seekTime === 'number') m.time = details.seekTime;
+        var m = { remote: action, at: Date.now() };
+        var q = window.__mpQueue;
+        var rv = document.querySelector('video');
+        try {
+          if (action === 'pause' || action === 'stop') {
+            window.__mpWant = false;
+            window.__mpUserPause = Date.now();
+            if (rv && !rv.paused) rv.pause();
+          } else if (action === 'seekto' && details && typeof details.seekTime === 'number') {
+            m.time = details.seekTime;
+            window.__mpLocalSeek(details.seekTime);
+            m.handled = 'seek';
+          } else if ((action === 'nexttrack' || action === 'previoustrack') && q && q.app) {
+            if (action === 'previoustrack' && (q.restart || (rv && rv.currentTime > 4))) {
+              window.__mpLocalSeek(0);
+              m.handled = 'restart';
+            } else {
+              var it = action === 'nexttrack' ? q.next : q.prev;
+              if (window.__mpLocalLoad(it)) {
+                m.handled = it.id;
+                // La siguiente vez ya no vale la misma: la app manda la nueva cola al ponerse al día.
+                window.__mpQueue = { app: true, restart: true };
+              }
+            }
+          } else if ((action === 'nexttrack' || action === 'previoustrack') && q && q.app === false) {
+            window.__mpSwitching = Date.now();
+            if (window.__mpAction(action)) m.handled = 'page';
+          }
+        } catch (e) { m.failed = String(e); }
         try { window.webkit.messageHandlers.mp.postMessage(m); } catch (e) {}
       };
       var owned = ['play', 'pause', 'stop', 'nexttrack', 'previoustrack', 'seekto'];
@@ -376,9 +425,29 @@ enum YouTubeScripts {
           'html.mp-video #player,html.mp-video #movie_player,html.mp-video .html5-video-player,html.mp-video .html5-video-container{' +
           'width:100vw!important;height:100vh!important;max-height:none!important;top:0!important;left:0!important}' +
           'html.mp-video video{width:100vw!important;height:100vh!important;left:0!important;top:0!important;object-fit:contain!important}' +
-          'html.mp-video ytm-mobile-topbar-renderer,html.mp-video ytm-pivot-bar-renderer,html.mp-video header{display:none!important}';
+          'html.mp-video ytm-mobile-topbar-renderer,html.mp-video ytm-pivot-bar-renderer,html.mp-video header{display:none!important}' +
+          // Modo Canción (como YouTube Music): la carátula en lugar del vídeo; el audio sigue igual.
+          'html.mp-audio:not(.mp-video) #movie_player video,html.mp-audio:not(.mp-video) .html5-video-container{opacity:0!important}' +
+          'html.mp-audio:not(.mp-video) #movie_player{background:#05060a var(--mp-art,none) center/cover no-repeat!important}' +
+          'html.mp-audio:not(.mp-video) #movie_player::after{content:"\\266A  Solo audio";position:absolute;left:10px;bottom:10px;' +
+          'padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.6);color:#7ef3ff;font:600 12px -apple-system,sans-serif;' +
+          'pointer-events:none;z-index:60}';
         (document.head || document.documentElement).appendChild(css);
       } catch (e) {}
+
+      function updateAudioArt() {
+        if (!document.documentElement.classList.contains('mp-audio')) return;
+        var id = playerVideoId();
+        if (!id || id === window.__mpAudioArtFor) return;
+        window.__mpAudioArtFor = id;
+        document.documentElement.style.setProperty('--mp-art', "url('https://i.ytimg.com/vi/" + id + "/hqdefault.jpg')");
+      }
+      window.__mpAudioOnly = function (on) {
+        document.documentElement.classList.toggle('mp-audio', !!on);
+        window.__mpAudioArtFor = '';
+        try { updateAudioArt(); } catch (e) {}
+        return !!on;
+      };
 
       // Ecualizador experimental con Web Audio (10 bandas, como el nativo).
       var eq = null;
@@ -442,13 +511,17 @@ enum YouTubeScripts {
         // Controles de la pantalla bloqueada: se reclaman cada segundo (YouTube puede quitarlos) y
         // se mantiene la posición para que la barra se pueda arrastrar.
         if (tickCount % 4 === 0) { try { window.__mpClaimControls(); if (v && !lastAd) window.__mpSetPosition(v); } catch (e) {} }
+        if (tickCount % 4 === 0) { try { updateAudioArt(); } catch (e) {} }
       }
 
       // Solo se manda un informe a la app si algo cambió; mientras suena, dos por segundo
       // (para la barra de progreso); en pausa, uno cada 5 s como señal de vida.
-      var lastKey = '', lastPost = 0;
+      var lastKey = '', lastPost = 0, idleReports = 0;
       function report(force) {
         var v = video();
+        // En reposo (nada sonando ni anuncios) se revisa cada 2 s en vez de cada 0,5 s: menos batería.
+        // Reproducir, pausar y acabar avisan al momento por sus propios eventos.
+        if (force !== true && (!v || v.paused) && !lastAd && (++idleReports % 4 !== 0)) return;
         var md = navigator.mediaSession && navigator.mediaSession.metadata;
         var art = '';
         if (md && md.artwork && md.artwork.length) art = md.artwork[md.artwork.length - 1].src;

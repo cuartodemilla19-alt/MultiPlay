@@ -445,6 +445,11 @@ struct SettingsView: View {
                 Section {
                     Toggle("Controles completos con YouTube", isOn: $lockScreenAnchor)
                         .onChange(of: lockScreenAnchor) { _ in NowPlayingAnchor.shared.refresh() }
+                    NavigationLink {
+                        DiagLogView()
+                    } label: {
+                        Label("Registro de la pantalla bloqueada", systemImage: "list.bullet.rectangle")
+                    }
                 } header: {
                     Text("Pantalla bloqueada")
                 } footer: {

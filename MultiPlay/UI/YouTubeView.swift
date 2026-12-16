@@ -4,6 +4,7 @@ import WebKit
 /// Pestaña YouTube: la web completa con bloqueo de anuncios.
 struct YouTubeView: View {
     @EnvironmentObject private var yt: YouTubeController
+    @ObservedObject private var player = Player.shared
     @State private var showFavorites = false
 
     private var shieldText: String {
@@ -42,18 +43,19 @@ struct YouTubeView: View {
                             }
                         } label: { Image(systemName: "house") }
                     }
+                    // Canción | Vídeo, como en YouTube Music (la misma opción que en el reproductor).
                     ToolbarItem(placement: .principal) {
-                        let tint = yt.blockerActive ? Theme.accent : Color.orange
-                        Label(shieldText, systemImage: yt.blockerActive ? "shield.lefthalf.filled" : "shield.slash")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(tint.opacity(0.12), in: Capsule())
-                            .overlay(Capsule().strokeBorder(tint.opacity(0.6), lineWidth: 0.7))
-                            .foregroundStyle(tint)
+                        ModeSwitch(video: $player.videoMode, compact: true)
+                            .accessibilityIdentifier("youtubeModeSwitch")
                     }
                     ToolbarItemGroup(placement: .navigationBarTrailing) {
+                        let tint = yt.blockerActive ? Theme.accent : Color.orange
+                        Image(systemName: yt.blockerActive ? "shield.lefthalf.filled" : "shield.slash")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(tint)
+                            .accessibilityLabel(shieldText)
                         Menu {
+                            Text(shieldText)
                             if let item = yt.browserItem {
                                 Section(item.title) {
                                     ItemMenuItems(item: item)

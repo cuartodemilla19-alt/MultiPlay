@@ -29,8 +29,8 @@ final class Player: ObservableObject {
 
     enum Backend { case native, youtube, soundcloud }
 
-    @Published private(set) var queue: [MediaItem] = []
-    @Published private(set) var index = 0
+    @Published private(set) var queue: [MediaItem] = [] { didSet { YouTubeController.shared.scheduleQueueSync() } }
+    @Published private(set) var index = 0 { didSet { if index != oldValue { YouTubeController.shared.scheduleQueueSync() } } }
     /// "Reproduciendo desde…"
     @Published private(set) var context = ""
     @Published private(set) var isPlaying = false
@@ -49,11 +49,21 @@ final class Player: ObservableObject {
     @Published private(set) var sleepEnd: Date?
     @Published private(set) var sleepAfterTrack = false
     @Published var shuffle: Bool { didSet { shuffleChanged(from: oldValue) } }
-    @Published var repeatMode: RepeatMode { didSet { defaults.set(repeatMode.rawValue, forKey: "repeatMode") } }
+    @Published var repeatMode: RepeatMode {
+        didSet {
+            defaults.set(repeatMode.rawValue, forKey: "repeatMode")
+            YouTubeController.shared.scheduleQueueSync()
+        }
+    }
     /// Al terminar la cola sigue con canciones parecidas (radio de YouTube Music).
     @Published var autoRadio: Bool { didSet { defaults.set(autoRadio, forKey: "autoRadio") } }
     /// Canción o vídeo (para YouTube), como en YouTube Music.
-    @Published var videoMode: Bool { didSet { defaults.set(videoMode, forKey: "videoMode") } }
+    @Published var videoMode: Bool {
+        didSet {
+            defaults.set(videoMode, forKey: "videoMode")
+            YouTubeController.shared.setAudioOnly(!videoMode)
+        }
+    }
 
     let progress = PlaybackProgress()
 
@@ -247,6 +257,52 @@ final class Player: ObservableObject {
         }
         index -= 1
         startCurrent(autoplay: true, at: 0)
+    }
+
+    // MARK: - Pantalla bloqueada: la página de YouTube ya hizo el cambio
+
+    /// Las canciones de YouTube que la página puede poner ella sola con Siguiente/Anterior.
+    var pageNeighbors: (next: MediaItem?, prev: MediaItem?, restart: Bool) {
+        func youtube(_ item: MediaItem?) -> MediaItem? {
+            guard let item, item.kind.backend == .youtube, YouTubeSearch.isValidID(item.ref) else { return nil }
+            return item
+        }
+        var next: MediaItem?
+        if index + 1 < queue.count {
+            next = queue[index + 1]
+        } else if repeatMode == .all && !shuffle {
+            next = queue.first
+        }
+        let prev = index > 0 && queue.indices.contains(index - 1) ? queue[index - 1] : nil
+        return (youtube(next), youtube(prev), index == 0)
+    }
+
+    /// La página ya cargó `ref` (Siguiente/Anterior en la pantalla bloqueada): la cola se pone al día.
+    /// Se puede llamar varias veces con lo mismo (si el aviso llega tarde) sin saltar más canciones.
+    func followPageTrack(ref: String, forward: Bool) {
+        guard current?.ref != ref else { return }
+        let candidate = forward ? index + 1 : index - 1
+        var target: Int?
+        if queue.indices.contains(candidate), queue[candidate].ref == ref {
+            target = candidate
+        } else if forward, index + 1 >= queue.count, queue.first?.ref == ref {
+            target = 0
+        } else {
+            target = queue.firstIndex { $0.ref == ref && $0.kind.backend == .youtube }
+        }
+        guard let target else {
+            DiagLog.shared.add("La canción que puso la página no está en la cola")
+            return
+        }
+        index = target
+        startCurrent(autoplay: true, at: 0)
+    }
+
+    /// La página ya movió la canción (barra de la pantalla bloqueada): solo se actualiza el tiempo.
+    func notePageSeek(to seconds: Double) {
+        guard let item = current, item.kind.backend == .youtube, seconds.isFinite else { return }
+        progress.elapsed = max(0, seconds)
+        publishNowPlaying()
     }
 
     func seek(to seconds: Double) {

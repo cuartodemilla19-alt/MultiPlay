@@ -42,6 +42,7 @@ final class AudioRouter: ObservableObject {
         if engine != .spotify { try? AVAudioSession.sharedInstance().setActive(true) }
         guard engine != active else { return }
         active = engine   // primero, para que los demás no publiquen "Ahora suena" al pausarse
+        YouTubeController.shared.scheduleQueueSync()
         switch engine {
         case .player:
             YouTubeController.shared.pauseBrowserVideo()
@@ -110,13 +111,18 @@ final class AudioRouter: ObservableObject {
 
     private func setupRemoteCommands() {
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget { [weak self] _ in self?.play(); return .success }
-        c.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
-        c.togglePlayPauseCommand.addTarget { [weak self] _ in self?.togglePlayPause(); return .success }
-        c.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }
-        c.previousTrackCommand.addTarget { [weak self] _ in self?.previous(); return .success }
+        c.playCommand.addTarget { [weak self] _ in self?.logCommand("play"); self?.play(); return .success }
+        c.pauseCommand.addTarget { [weak self] _ in self?.logCommand("pause"); self?.pause(); return .success }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in
+            self?.logCommand("play/pausa"); self?.togglePlayPause(); return .success
+        }
+        c.nextTrackCommand.addTarget { [weak self] _ in self?.logCommand("siguiente"); self?.next(); return .success }
+        c.previousTrackCommand.addTarget { [weak self] _ in
+            self?.logCommand("anterior"); self?.previous(); return .success
+        }
         c.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            self?.logCommand(String(format: "barra a %.0f s", e.positionTime))
             self?.seek(to: e.positionTime)
             return .success
         }
@@ -140,6 +146,15 @@ final class AudioRouter: ObservableObject {
             return .success
         }
         c.likeCommand.isEnabled = feedbackCommandsEnabled
+    }
+
+    /// Órdenes que iOS entrega a la app (pantalla bloqueada con "Controles completos", CarPlay,
+    /// auriculares…). Con YouTube la página tiene que trabajar unos segundos: se mantiene despierta.
+    private func logCommand(_ name: String) {
+        DiagLog.shared.add("Botón del sistema (app): \(name) · motor \(active)")
+        if active == .browser || (active == .player && Player.shared.current?.kind.backend == .youtube) {
+            YouTubeController.shared.keepAwake(for: 20)
+        }
     }
 
     /// Los botones de valoración pueden ocupar el sitio de Anterior en la pantalla bloqueada:

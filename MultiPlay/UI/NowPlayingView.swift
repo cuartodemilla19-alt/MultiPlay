@@ -38,6 +38,8 @@ struct NowPlayingView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
                     .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+                    // Viendo un vídeo la pantalla no se apaga sola (como en YouTube).
+                    .keepScreenAwake(playing)
             } else {
                 ArtworkView(image: info?.artwork, placeholder: info?.icon ?? "music.note", cornerRadius: 22)
                     .aspectRatio(1, contentMode: .fit)
@@ -391,9 +393,30 @@ private struct UpNextChip: View {
 
 // MARK: - Canción / Vídeo
 
+/// Mientras se ve un vídeo sonando, el iPhone no se bloquea solo.
+private struct KeepScreenAwake: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { set(on) }
+            .onChange(of: on) { set($0) }
+            .onDisappear { set(false) }
+    }
+
+    private func set(_ value: Bool) {
+        if UIApplication.shared.isIdleTimerDisabled != value { UIApplication.shared.isIdleTimerDisabled = value }
+    }
+}
+
+extension View {
+    func keepScreenAwake(_ on: Bool) -> some View { modifier(KeepScreenAwake(on: on)) }
+}
+
 /// Selector "Canción | Vídeo", como en YouTube Music.
-private struct ModeSwitch: View {
+struct ModeSwitch: View {
     @Binding var video: Bool
+    var compact = false
     @Namespace private var ns
 
     var body: some View {
@@ -410,10 +433,10 @@ private struct ModeSwitch: View {
     private func option(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: compact ? 12 : 13, weight: .semibold))
                 .foregroundStyle(selected ? Color.black.opacity(0.85) : Color.white.opacity(0.75))
-                .padding(.horizontal, 18)
-                .padding(.vertical, 6)
+                .padding(.horizontal, compact ? 14 : 18)
+                .padding(.vertical, compact ? 5 : 6)
                 .background {
                     if selected {
                         Capsule().fill(Theme.gradient)
