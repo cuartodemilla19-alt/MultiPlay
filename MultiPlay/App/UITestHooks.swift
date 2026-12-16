@@ -81,7 +81,7 @@ enum UITestHooks {
 
     /// Página que imita a m.youtube.com/watch: un <video> con un tono y un "movie_player"
     /// con la misma interfaz que usa la app (playVideo, pauseVideo, seekTo, getVideoData…).
-    private static let fakeYouTubePage = """
+    static let fakeYouTubePage = """
     <!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Prueba web - YouTube</title></head>
     <body style="background:#000"><div id="movie_player"><video id="v" playsinline loop></video></div>
     <script>
