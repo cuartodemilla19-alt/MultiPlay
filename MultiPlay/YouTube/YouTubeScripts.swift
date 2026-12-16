@@ -94,6 +94,7 @@ enum YouTubeScripts {
         try { window.webkit.messageHandlers.mp.postMessage(m); } catch (e) {}
       };
       var owned = ['play', 'pause', 'stop', 'nexttrack', 'previoustrack', 'seekto'];
+      var blocked = ['seekforward', 'seekbackward'];
 
       var handlers = {};
       window.__mpAction = function (action) {
@@ -112,11 +113,13 @@ enum YouTubeScripts {
           owned.forEach(function (a) {
             try { orig(a, function (d) { window.__mpRemote(a, d); }); } catch (e) {}
           });
+          // Sin botones de ±10 s: iOS los pondría en lugar de Siguiente/Anterior.
+          blocked.forEach(function (a) { try { orig(a, null); } catch (e) {} });
           // Los de YouTube se guardan (siguiente/anterior en la pestaña YouTube los usa),
           // pero los controles del sistema siguen pasando por la app.
           navigator.mediaSession.setActionHandler = function (action, handler) {
             handlers[action] = handler;
-            if (owned.indexOf(action) >= 0) return;
+            if (owned.indexOf(action) >= 0 || blocked.indexOf(action) >= 0) return;
             try { return orig(action, handler); } catch (e) {}
           };
         }

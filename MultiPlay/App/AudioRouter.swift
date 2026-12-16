@@ -119,6 +119,16 @@ final class AudioRouter: ObservableObject {
             self?.seek(to: e.positionTime)
             return .success
         }
+        // Siguiente/Anterior siempre visibles: si hubiera botones de ±15 s, iOS los pondría
+        // en su lugar en la pantalla bloqueada y en CarPlay.
+        for command in [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand,
+                        c.nextTrackCommand, c.previousTrackCommand, c.changePlaybackPositionCommand] {
+            command.isEnabled = true
+        }
+        for command in [c.skipForwardCommand, c.skipBackwardCommand,
+                        c.seekForwardCommand, c.seekBackwardCommand] as [MPRemoteCommand] {
+            command.isEnabled = false
+        }
     }
 
     @objc private func handleInterruption(_ note: Notification) {
@@ -180,5 +190,10 @@ enum NowPlaying {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        // La barra de la pantalla bloqueada se puede arrastrar si la canción tiene duración
+        // (las emisoras en directo no).
+        let seekable = !isLive && duration > 0
+        let position = MPRemoteCommandCenter.shared().changePlaybackPositionCommand
+        if position.isEnabled != seekable { position.isEnabled = seekable }
     }
 }

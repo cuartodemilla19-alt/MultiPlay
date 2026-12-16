@@ -37,6 +37,11 @@ final class Player: ObservableObject {
     /// Lo que pidió el usuario (o la cola): seguir sonando o no. A diferencia de `isPlaying`,
     /// no cambia si el sistema para el sonido un momento (llamada, Siri, bloqueo…).
     private(set) var wantsToPlay = false
+    /// Sugeridas según lo que suena (mismo artista y género en el iPhone + parecidas de YouTube Music).
+    @Published private(set) var suggestions: [MediaItem] = []
+    @Published private(set) var suggestionsTitle = ""
+    /// De dónde salen las sugeridas de internet (las pruebas lo sustituyen).
+    var suggestionProvider: (MediaItem) async -> [MediaItem] = { await RadioMix.related(to: $0) }
     @Published private(set) var isBuffering = false
     @Published private(set) var artwork: UIImage?
     @Published private(set) var notice: String?
@@ -66,8 +71,10 @@ final class Player: ObservableObject {
     private var lastStatsSave = Date()
     private var lastPublish = Date.distantPast
     private var artworkFor: String?
-    private var radioCache: (seed: String, items: [MediaItem])?
-    private var radioTask: Task<Void, Never>?
+    private var suggestionsSeed: String?
+    private var suggestionsTask: Task<Void, Never>?
+    /// Qué hacer cuando lleguen las sugerencias: true = pasar a la primera, false = añadirlas a la cola.
+    private var afterSuggestions: Bool?
     private var failures = 0
     private var changingShuffle = false
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
@@ -129,7 +136,7 @@ final class Player: ObservableObject {
             index = start
         }
         context = source
-        radioCache = nil
+        suggestionsSeed = nil
         failures = 0
         startCurrent(autoplay: true, at: 0)
     }
@@ -192,7 +199,7 @@ final class Player: ObservableObject {
     /// Reproduce la canción y después canciones parecidas.
     func startRadio(from item: MediaItem) {
         play([item], from: "Radio de \(item.title)")
-        loadRadio(seed: item, playWhenReady: false)
+        continueWithSuggestions(play: false)
     }
 
     // MARK: - Controles
@@ -339,11 +346,10 @@ final class Player: ObservableObject {
 
     private func prepareUpcoming() {
         guard let item = current else { return }
+        refreshSuggestions(for: item)
         if index + 1 < queue.count {
             let next = queue[index + 1]
             if next.kind.backend == .native && !next.isLive { NativeEngine.shared.preload(next) }
-        } else if autoRadio && !item.isLive {
-            loadRadio(seed: item, playWhenReady: nil)
         }
     }
 
@@ -369,55 +375,79 @@ final class Player: ObservableObject {
             startCurrent(autoplay: true, at: 0)
             return
         }
-        if autoRadio, let seed = current, !seed.isLive {
-            loadRadio(seed: seed, playWhenReady: true)
+        // Fin de la cola: sigue con las sugeridas. Al pulsar Siguiente (pantalla bloqueada,
+        // auriculares, CarPlay) siempre; al acabar sola, si la reproducción automática está activada.
+        if autoRadio || !auto, let seed = current, !seed.isLive {
+            continueWithSuggestions(play: true)
             return
         }
         pause()
         if auto { seek(to: 0) }
     }
 
-    // MARK: - Radio automática
+    // MARK: - Sugeridas (según lo que suena)
 
-    /// playWhenReady: true = pasar a la primera canción nueva; false = solo añadir; nil = guardar para luego.
-    private func loadRadio(seed: MediaItem, playWhenReady: Bool?) {
-        if let cache = radioCache, cache.seed == seed.id {
-            if let play = playWhenReady { appendRadio(cache.items, play: play) }
+    /// Calcula las sugeridas de la canción actual: al momento las del iPhone (mismo artista
+    /// y género) y en cuanto llegan, las parecidas de YouTube Music.
+    private func refreshSuggestions(for seed: MediaItem) {
+        guard suggestionsSeed != seed.id else { return }
+        suggestionsSeed = seed.id
+        suggestionsTask?.cancel()
+        suggestionsTask = nil
+        afterSuggestions = nil
+        suggestionsTitle = SuggestionMix.title(for: seed)
+        guard !seed.isLive else {
+            if !suggestions.isEmpty { suggestions = [] }
             return
         }
-        if playWhenReady == true {
-            notice = "Preparando canciones parecidas…"
-            isError = false
-            isBuffering = true
-            keepAliveInBackground()
-        }
-        radioTask?.cancel()
-        radioTask = Task { @MainActor [weak self] in
-            let items = await RadioMix.related(to: seed)
-            guard let self, !Task.isCancelled else { return }
-            self.radioCache = (seed.id, items)
-            guard let play = playWhenReady else { return }
-            guard self.current?.id == seed.id else { return }
-            if items.isEmpty {
-                if play {
-                    self.notice = nil
-                    self.isBuffering = false
-                    self.pause()
-                }
-                return
+        let local = SuggestionMix.fromLibrary(like: seed)
+        suggestions = freshSuggestions(local)
+        let provider = suggestionProvider
+        suggestionsTask = Task { @MainActor [weak self] in
+            let online = await provider(seed)
+            guard let self, !Task.isCancelled, self.suggestionsSeed == seed.id else { return }
+            self.suggestions = self.freshSuggestions(SuggestionMix.merge(online: online, local: local))
+            self.suggestionsTask = nil
+            if let play = self.afterSuggestions {
+                self.afterSuggestions = nil
+                self.useSuggestions(play: play)
             }
-            self.appendRadio(items, play: play)
         }
     }
 
-    private func appendRadio(_ items: [MediaItem], play: Bool) {
-        radioCache = nil
-        let existing = Set(queue.map(\.id))
-        let fresh = items.filter { !existing.contains($0.id) && !library.isHidden($0) }
-        guard !fresh.isEmpty else {
+    /// Lleva las sugeridas a la cola. play: true = pasa a la primera; false = solo las añade.
+    private func continueWithSuggestions(play: Bool) {
+        guard let seed = current, !seed.isLive else {
             if play { pause() }
             return
         }
+        // Si no hubo suerte la última vez (sin conexión…), se vuelve a intentar.
+        if suggestions.isEmpty && suggestionsTask == nil { suggestionsSeed = nil }
+        refreshSuggestions(for: seed)
+        if suggestionsTask != nil {
+            afterSuggestions = play
+            if play {
+                notice = "Preparando canciones parecidas…"
+                isError = false
+                isBuffering = true
+                keepAliveInBackground()
+            }
+            return
+        }
+        useSuggestions(play: play)
+    }
+
+    private func useSuggestions(play: Bool) {
+        if notice == "Preparando canciones parecidas…" { notice = nil }
+        let fresh = freshSuggestions(suggestions)
+        guard !fresh.isEmpty else {
+            if play {
+                isBuffering = false
+                pause()
+            }
+            return
+        }
+        suggestions = []
         queue += fresh
         original += fresh
         if play {
@@ -426,6 +456,35 @@ final class Player: ObservableObject {
         } else {
             prepareUpcoming()
         }
+    }
+
+    /// Toca una sugerida: suena ya (después siguen las de la nueva canción).
+    func playSuggestion(_ item: MediaItem) {
+        guard current != nil else {
+            play([item], from: suggestionsTitle)
+            return
+        }
+        suggestions.removeAll { $0.id == item.id }
+        let insertAt = index + 1
+        queue.insert(item, at: insertAt)
+        original.append(item)
+        jump(to: insertAt)
+    }
+
+    /// Añade una sugerida al final de "A continuación".
+    func queueSuggestion(_ item: MediaItem) {
+        suggestions.removeAll { $0.id == item.id }
+        addToQueue(item)
+    }
+
+    /// Sin repetidas: ni lo que ya está en la cola ni lo que el usuario ocultó.
+    private func freshSuggestions(_ items: [MediaItem]) -> [MediaItem] {
+        var seen = Set(queue.map(\.id))
+        var result: [MediaItem] = []
+        for item in items where !library.isHidden(item) && seen.insert(item.id).inserted {
+            result.append(item)
+        }
+        return Array(result.prefix(30))
     }
 
     // MARK: - Avisos de los motores

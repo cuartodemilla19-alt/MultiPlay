@@ -72,8 +72,12 @@ struct NowPlayingView: View {
             noticeLine(info)
             controls(info)
                 .padding(.top, 6)
+            if info?.engine == .player {
+                UpNextChip { panel = .queue }
+                    .padding(.top, 12)
+            }
             footer(info)
-                .padding(.top, 18)
+                .padding(.top, info?.engine == .player ? 10 : 18)
         }
         .padding(.horizontal, 24)
         .padding(.top, 6)
@@ -344,6 +348,47 @@ struct NowPlayingView: View {
     }
 }
 
+// MARK: - A continuación
+
+/// Lo que sonará después (de la cola o de las sugeridas); al tocarlo se abre la cola.
+private struct UpNextChip: View {
+    @EnvironmentObject private var player: Player
+    let open: () -> Void
+
+    var body: some View {
+        let queued = player.upNext.first
+        let suggested = queued == nil ? player.suggestions.first : nil
+        if let item = queued ?? suggested {
+            Button(action: open) {
+                HStack(spacing: 10) {
+                    ItemArtwork(item: item, cornerRadius: 6)
+                        .frame(width: 30, height: 30)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(queued != nil ? "A CONTINUACIÓN"
+                             : (player.autoRadio ? "SUGERIDA · SONARÁ DESPUÉS" : "SUGERIDA"))
+                            .font(.system(size: 9, weight: .bold))
+                            .tracking(1.2)
+                            .foregroundStyle(Theme.accent)
+                        Text(item.artist.isEmpty ? item.title : "\(item.title) · \(item.artist)")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
 // MARK: - Canción / Vídeo
 
 /// Selector "Canción | Vídeo", como en YouTube Music.
@@ -512,12 +557,36 @@ struct QueueSheet: View {
                         }
                     }
                 }
+                if router.active == .player && !player.suggestions.isEmpty {
+                    Section {
+                        ForEach(player.suggestions) { item in
+                            ItemRow(item: item, showsMenu: false) { player.playSuggestion(item) }
+                                .listRowBackground(Color.clear)
+                                .swipeActions(edge: .trailing) {
+                                    Button { player.queueSuggestion(item) } label: {
+                                        Label("A la cola", systemImage: "text.badge.plus")
+                                    }
+                                    .tint(Theme.accent)
+                                }
+                        }
+                    } header: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            sectionHeader(player.suggestionsTitle)
+                            Text(player.autoRadio
+                                 ? "Sonarán al acabar la cola. Desliza para añadir una a la cola."
+                                 : "Toca una para escucharla o desliza para añadirla a la cola.")
+                                .font(.caption)
+                                .foregroundStyle(Theme.secondaryText)
+                                .textCase(nil)
+                        }
+                    }
+                }
                 if player.current != nil {
                     Section {
                         Toggle(isOn: $player.autoRadio) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Reproducción automática")
-                                Text("Al acabar la cola sigue con canciones parecidas.")
+                                Text("Al acabar la cola sigue con las sugeridas.")
                                     .font(.caption)
                                     .foregroundStyle(Theme.secondaryText)
                             }
