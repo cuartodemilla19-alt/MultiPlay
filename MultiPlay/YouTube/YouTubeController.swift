@@ -289,6 +289,7 @@ final class YouTubeController: NSObject, ObservableObject {
         nativeItem = nil
         awaitingStart = false
         holdActive = false
+        loadGeneration += 1
         silencePage()
         scheduleQueueSync()
     }
@@ -426,6 +427,7 @@ final class YouTubeController: NSObject, ObservableObject {
     /// YouTube siga trabajando unos segundos (descargar otra canción u otro punto): durante ese rato
     /// la app pide tiempo a iOS y le hace a la página una pregunta corta cada segundo.
     /// (Sin callAsyncJavaScript: es de una biblioteca de WebKit que no está en todos los iOS y la app no abría.)
+    private var loadGeneration = 0
     private var awakeUntil = Date.distantPast
     private var awakeRunning = false
     private var awakeTask: UIBackgroundTaskIdentifier = .invalid
@@ -541,20 +543,25 @@ final class YouTubeController: NSObject, ObservableObject {
 
     /// Si YouTube no arranca, se insiste y, al final, se explica qué pasa.
     private func watchdog(_ id: String) {
+        // Cada carga tiene su número: las comprobaciones de una carga anterior (aunque sea la misma
+        // canción, p. ej. tras parar y volver a ponerla) ya no actúan.
+        loadGeneration += 1
+        let gen = loadGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
-            guard let self, self.nativeID == id, self.awaitingStart, self.pageVideoID == id else { return }
+            guard let self, self.loadGeneration == gen, self.nativeID == id, self.awaitingStart,
+                  self.pageVideoID == id else { return }
             self.js(Self.releaseHold + Self.playScript)
         }
         // Con la pantalla bloqueada no se espera tanto: si la página no cambió de canción, se carga entera.
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            guard let self, self.isInBackground, self.nativeID == id, self.awaitingStart,
-                  self.pageVideoID != id else { return }
+            guard let self, self.loadGeneration == gen, self.isInBackground, self.nativeID == id,
+                  self.awaitingStart, self.pageVideoID != id else { return }
             DiagLog.shared.add("La página no cambió de canción en 5 s: se carga la página del vídeo")
             self.keepAwake(for: 25)
             self.loadWatchPage(id, hold: false, start: 0)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-            guard let self, self.nativeID == id, self.awaitingStart else { return }
+            guard let self, self.loadGeneration == gen, self.nativeID == id, self.awaitingStart else { return }
             if self.pageVideoID == id {
                 self.js(Self.releaseHold + Self.playScript)
             } else {
@@ -562,7 +569,8 @@ final class YouTubeController: NSObject, ObservableObject {
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 24) { [weak self] in
-            guard let self, self.nativeID == id, self.awaitingStart, let item = self.nativeItem else { return }
+            guard let self, self.loadGeneration == gen, self.nativeID == id, self.awaitingStart,
+                  let item = self.nativeItem else { return }
             self.awaitingStart = false
             self.errorReported = true
             Player.shared.backendFailed(.youtube, id: item.id,

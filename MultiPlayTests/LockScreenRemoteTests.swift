@@ -85,9 +85,10 @@ final class LockScreenRemoteTests: XCTestCase {
         XCTAssertTrue(loadFakeWatchPage(), "No cargó la página de prueba")
         player.play([songA, songB], from: "Prueba")
         spin(0.5)
-        js("window.__mpRemote('seekto', { seekTime: 95 }); true")
+        // Se lee en la misma llamada: la página ya la movió antes de avisar a la app.
+        let seek = js("window.__mpRemote('seekto', { seekTime: 95 }); window.__seek")
+        XCTAssertEqual((seek as? NSNumber)?.doubleValue, 95, "La página mueve la canción en la misma pulsación")
         waitUntil { abs(self.player.elapsed - 95) < 0.5 }
-        XCTAssertEqual(js("window.__seek") as? Double, 95, "La página mueve la canción en la misma pulsación")
         XCTAssertEqual(player.elapsed, 95, accuracy: 0.5)
         XCTAssertEqual(player.current?.ref, songA.ref)
     }
