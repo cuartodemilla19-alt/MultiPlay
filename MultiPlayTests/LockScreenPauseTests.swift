@@ -119,9 +119,39 @@ final class LockScreenPauseTests: XCTestCase {
     func testInterruptionEnd_resumesWhatWasPlaying() {
         startYouTubeSong()
         interruption(.began)
+        // Una llamada de verdad para el sonido: la página avisa de que está en pausa.
+        youtube.receive(report(playing: false, vid: youtubeSong.ref))
+        spin(0.6)
         XCTAssertFalse(player.isPlaying, "Durante la llamada la música se pausa")
+        XCTAssertTrue(AudioRouter.shared.isInterrupted)
         interruption(.ended, shouldResume: true)
         XCTAssertTrue(player.wantsToPlay, "Tras la llamada vuelve a sonar")
+    }
+
+    /// Al salir de la app llega un aviso de interrupción que no para nada: no debe haber corte.
+    func testFalseInterruption_whenLeavingApp_keepsPlaying() {
+        startYouTubeSong()
+        interruption(.began)
+        youtube.receive(report(playing: true, vid: youtubeSong.ref))   // sigue sonando
+        spin(0.6)
+        XCTAssertTrue(player.wantsToPlay, "Un aviso falso no pausa la canción")
+        XCTAssertTrue(player.isPlaying, "Sin silencio al salir de la app")
+        XCTAssertFalse(AudioRouter.shared.isInterrupted)
+        XCTAssertFalse(AudioRouter.shared.interruptionInProgress)
+    }
+
+    /// Aviso atrasado de cuando la app estaba suspendida: se ignora.
+    func testStaleSuspendedInterruption_isIgnored() {
+        startYouTubeSong()
+        NotificationCenter.default.post(name: AVAudioSession.interruptionNotification,
+                                        object: AVAudioSession.sharedInstance(),
+                                        userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
+                                                   AVAudioSessionInterruptionWasSuspendedKey: true])
+        youtube.receive(report(playing: false, vid: youtubeSong.ref))
+        youtube.receive(report(playing: true, vid: youtubeSong.ref))
+        spin(1.0)
+        XCTAssertTrue(player.wantsToPlay, "Un aviso antiguo no pausa la canción")
+        XCTAssertFalse(AudioRouter.shared.interruptionInProgress)
     }
 
     // MARK: - Script de la página (WebKit real del simulador)

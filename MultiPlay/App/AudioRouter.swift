@@ -188,22 +188,78 @@ final class AudioRouter: ObservableObject {
         guard let info = note.userInfo,
               let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        let wasSuspended = (info[AVAudioSessionInterruptionWasSuspendedKey] as? Bool) == true
         DispatchQueue.main.async {
             switch type {
             case .began:
+                // Aviso atrasado de cuando la app estuvo suspendida: no interrumpe nada ahora.
+                if wasSuspended {
+                    DiagLog.shared.add("Aviso de interrupción antiguo (app suspendida): se ignora")
+                    return
+                }
                 // Se recuerda si sonaba: al terminar solo se reanuda lo que el usuario no había pausado.
                 self.resumeAfterInterruption = self.wantsToPlay
+                self.interruptionToken += 1
+                let token = self.interruptionToken
                 YouTubeController.shared.setInterrupted(true)
-                if self.resumeAfterInterruption && self.active != .spotify { self.pause() }
+                DiagLog.shared.add("Interrupción del audio: empieza (sonaba: \(self.resumeAfterInterruption))")
+                // Al salir de la app, iOS o la página web oculta pueden avisar de una "interrupción" que
+                // en realidad no para nada. Antes se pausaba todo y había un silencio hasta el aviso de fin.
+                // Ahora se mira un momento después: si sigue sonando, no era real y no se toca nada.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    guard self.interruptionToken == token, !self.interruptionEnded else { return }
+                    if self.resumeAfterInterruption && self.isAudible {
+                        self.interruptionEnded = true
+                        DiagLog.shared.add("La interrupción no paró el sonido: se sigue sin cortes")
+                        YouTubeController.shared.setInterrupted(false)
+                        YouTubeController.shared.resumeIfStopped()
+                        return
+                    }
+                    self.isInterrupted = true
+                    if self.resumeAfterInterruption && self.active != .spotify { self.pause() }
+                }
+                self.interruptionEnded = false
             case .ended:
+                self.interruptionEnded = true
+                self.isInterrupted = false
                 YouTubeController.shared.setInterrupted(false)
                 let opts = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
                 let resume = self.resumeAfterInterruption
                 self.resumeAfterInterruption = false
-                if opts.contains(.shouldResume) && resume { self.play() }
+                DiagLog.shared.add("Interrupción del audio: termina (reanudar: \(resume && opts.contains(.shouldResume)))")
+                if opts.contains(.shouldResume) && resume {
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    if self.isAudible {
+                        YouTubeController.shared.resumeIfStopped()
+                    } else {
+                        self.play()
+                    }
+                }
             @unknown default:
                 break
             }
+        }
+    }
+
+    private var interruptionToken = 0
+    private var interruptionEnded = true
+    /// Una interrupción real (llamada, Siri, otra app) tiene el sonido parado.
+    private(set) var isInterrupted = false
+    /// Hay un aviso de interrupción sin resolver (aún no se sabe si es real).
+    var interruptionInProgress: Bool { !interruptionEnded || isInterrupted }
+
+    /// Si de verdad sale sonido ahora mismo (no lo que pidió el usuario).
+    var isAudible: Bool {
+        switch active {
+        case .player:
+            switch Player.shared.current?.kind.backend {
+            case .native?: return NativeEngine.shared.isAudible
+            case .youtube?: return YouTubeController.shared.pageIsPlaying
+            case .soundcloud?: return SoundCloudPlayer.shared.isAudible
+            case nil: return false
+            }
+        case .browser: return YouTubeController.shared.pageIsPlaying
+        case .spotify: return false
         }
     }
 

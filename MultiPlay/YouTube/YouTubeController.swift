@@ -273,6 +273,9 @@ final class YouTubeController: NSObject, ObservableObject {
     /// Deja el reproductor preparado (en pausa y en silencio) para arrancar al instante.
     func prewarm(videoID id: String, startAt: Double) {
         guard YouTubeSearch.isValidID(id), AudioRouter.shared.active != .browser else { return }
+        // Mientras suena otra cosa (música del iPhone…), cargar un vídeo aunque sea en pausa puede
+        // quitarle el sonido un instante: no se precarga.
+        if AudioRouter.shared.isPlaying && Player.shared.current?.kind != .youtube { return }
         whenReady { [weak self] in
             guard let self else { return }
             if self.webView.url?.path == "/watch" || self.webView.isLoading { return }
@@ -516,6 +519,12 @@ final class YouTubeController: NSObject, ObservableObject {
 
     /// El usuario toca la página (pestaña YouTube o modo vídeo): deja de estar "en espera".
     func releaseHoldForUser() {
+        // Las páginas que se abran desde ahora tampoco nacen "en espera" (antes, tras la precarga de
+        // Buscar o de la pestaña Música, cada vídeo abierto en Explorar empezaba pausado y mudo).
+        if scriptsHold {
+            DiagLog.shared.add("Explorar: se quita la espera de la precarga")
+            installScripts(hold: false)
+        }
         guard holdActive else { return }
         holdActive = false
         if nativeID != nil && !Player.shared.isPlaying {
@@ -524,7 +533,8 @@ final class YouTubeController: NSObject, ObservableObject {
             nativeItem = nil
             awaitingStart = false
         }
-        js("window.__mpHold=false;")
+        // Quita también el silencio interno de YouTube, no solo el del vídeo: si no, suena mudo.
+        js(Self.releaseHold)
     }
 
     private func loadWatchPage(_ id: String, hold: Bool, start: Int) {
@@ -1006,8 +1016,19 @@ final class YouTubeController: NSObject, ObservableObject {
     }
 
     /// Llamada, Siri, alarma…: mientras dure, la página no debe reanudarse sola.
+    /// Lo que dice la página: si el vídeo está sonando ahora mismo.
+    var pageIsPlaying: Bool { pagePlaying }
+
+    /// Si la página quedó parada sin que el usuario pausara (salida de la app, aviso falso), sigue.
+    func resumeIfStopped() {
+        guard youtubeInUse else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        js(YouTubeScripts.resumeIfPaused)
+    }
+
     func setInterrupted(_ on: Bool) {
-        if on { wasPlayingBeforeBackground = false }
+        // El reintento al salir de la app ya respeta window.__mpInterrupted: no se cancela aquí
+        // (si la interrupción resulta falsa, la canción sigue sin cortes).
         js("window.__mpInterrupted = \(on ? "true" : "false");")
     }
 
@@ -1034,7 +1055,7 @@ final class YouTubeController: NSObject, ObservableObject {
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "YouTubeResume") { [weak self] in
             self?.endBackgroundTask()
         }
-        for delay in [0.3, 0.9, 1.8, 3.0, 4.5] {
+        for delay in [0.1, 0.3, 0.6, 0.9, 1.4, 1.8, 3.0, 4.5] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.wasPlayingBeforeBackground else { return }
                 try? AVAudioSession.sharedInstance().setActive(true)

@@ -200,8 +200,34 @@ final class NativeEngine: NSObject {
             Player.shared.backendState(.native, id: id, playing: false, buffering: true)
         case .paused:
             Player.shared.backendState(.native, id: id, playing: false, buffering: false)
+            healUnexpectedPause(id)
         @unknown default:
             break
+        }
+    }
+
+    /// Si de verdad sale sonido (no solo que el usuario quiera que suene).
+    var isAudible: Bool {
+        usingSystem ? system.playbackState == .playing : player.rate > 0
+    }
+
+    /// iOS paró la canción sin que nadie la pausara (p. ej. al salir de la app) y no hay una
+    /// interrupción real (llamada, Siri…): se reanuda al momento en vez de dejar un silencio.
+    private func healUnexpectedPause(_ id: String) {
+        guard wantsPlay, !isLive else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.wantsPlay, self.loadedID == id, !self.usingSystem,
+                  self.player.timeControlStatus == .paused,
+                  Player.shared.current?.id == id,
+                  let item = self.player.currentItem, item.status == .readyToPlay,
+                  !AudioRouter.shared.interruptionInProgress,
+                  AudioRouter.shared.active == .player else { return }
+            let left = item.duration.seconds - item.currentTime().seconds
+            if left.isFinite && left < 0.6 { return }   // terminó: la siguiente la pone el reproductor
+            DiagLog.shared.add("La canción del iPhone se paró sola: se reanuda")
+            try? AVAudioSession.sharedInstance().setActive(true)
+            self.applyRate()
+            self.player.play()
         }
     }
 

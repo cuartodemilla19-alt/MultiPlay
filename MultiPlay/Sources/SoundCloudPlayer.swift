@@ -12,6 +12,7 @@ final class SoundCloudPlayer: NSObject {
     private var wantsPlay = false
     private var started = false
     private var playing = false
+    var isAudible: Bool { playing }
     private var duration: Double = 0
     private var wasPlayingBeforeBackground = false
 
