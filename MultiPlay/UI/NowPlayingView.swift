@@ -44,15 +44,19 @@ struct NowPlayingView: View {
                     .frame(maxWidth: 360)
                     .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
                     .background {
-                        // Halo de luz con el color de la carátula.
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(ArtworkPalette.color(for: info?.artwork))
-                            .blur(radius: 40)
-                            .opacity(playing ? 0.9 : 0.35)
-                            .scaleEffect(0.92)
+                        // Halo de luz con el color de la carátula (degradado radial: barato de animar).
+                        GeometryReader { geo in
+                            let tint = ArtworkPalette.color(for: info?.artwork)
+                            RadialGradient(colors: [tint.opacity(0.95), tint.opacity(0.35), .clear],
+                                           center: .center, startRadius: geo.size.width * 0.3,
+                                           endRadius: geo.size.width * 0.78)
+                                .frame(width: geo.size.width * 1.6, height: geo.size.height * 1.6)
+                                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                                .opacity(playing ? 1 : 0.4)
+                        }
+                        .allowsHitTesting(false)
                     }
                     .scaleEffect(playing || info == nil ? 1 : 0.9)
-                    .shadow(color: .black.opacity(0.4), radius: 24, y: 14)
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: playing)
                     .gesture(
                         DragGesture(minimumDistance: 30).onEnded { g in
@@ -207,7 +211,7 @@ struct NowPlayingView: View {
         } else {
             switch info?.engine {
             case .browser:
-                ScrubBar(elapsed: youtube.currentTime, duration: youtube.duration) { router.seek(to: $0) }
+                PlayerScrubBar(progress: youtube.browserProgress) { router.seek(to: $0) }
             case .spotify:
                 ScrubBar(elapsed: 0, duration: 0) { _ in }.disabled(true)
             default:

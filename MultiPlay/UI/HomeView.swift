@@ -6,7 +6,7 @@ struct HomeView: View {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var user: UserLibrary
-    @EnvironmentObject private var player: Player
+    private var player: Player { .shared }
     @State private var showSettings = false
     @State private var radios: [MediaItem] = []
     @State private var mix: [MediaItem] = []
@@ -35,7 +35,7 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 34) {
                     header
-                    if let last = user.recent.first { resumeCard(last) }
+                    if let last = user.recent.first { ResumeCard(item: last) }
                     shortcuts
                     if !mix.isEmpty { mixSection }
                     if !youtubeItems.isEmpty { youtubeSection }
@@ -92,70 +92,6 @@ struct HomeView: View {
             .frame(width: 40, height: 40)
             .background(Theme.surface, in: Circle())
             .overlay(Circle().strokeBorder(Theme.hairline, lineWidth: 0.6))
-    }
-
-    // MARK: - Continuar escuchando
-
-    private func resumeCard(_ item: MediaItem) -> some View {
-        let isCurrent = player.current?.id == item.id
-        return Button {
-            if isCurrent {
-                if player.isPlaying { app.showNowPlaying = true } else { player.togglePlayPause() }
-            } else {
-                player.play(user.recent, startAt: 0, from: "Continuar escuchando")
-            }
-        } label: {
-            HStack(spacing: 14) {
-                ItemArtwork(item: item, cornerRadius: item.isLive ? 34 : 12)
-                    .frame(width: 68, height: 68)
-                    .overlay(RoundedRectangle(cornerRadius: item.isLive ? 34 : 12, style: .continuous)
-                        .strokeBorder(Theme.hairline, lineWidth: 0.6))
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Image(systemName: item.kind.icon)
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(item.kind.color)
-                        Eyebrow(text: isCurrent && player.isPlaying ? "Sonando ahora" : "Continuar escuchando",
-                                color: Theme.accent)
-                    }
-                    Text(item.title)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(item.artist.isEmpty ? item.kind.label : item.artist)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                if isCurrent && player.isPlaying {
-                    EqualizerBars(animating: true).padding(.trailing, 10)
-                } else {
-                    ZStack {
-                        Circle().fill(Theme.gradient)
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.black.opacity(0.85))
-                            .offset(x: 1.5)
-                    }
-                    .frame(width: 44, height: 44)
-                    .shadow(color: Theme.accent.opacity(0.45), radius: 12)
-                }
-            }
-            .padding(12)
-            .background {
-                ZStack {
-                    Theme.surface
-                    LinearGradient(colors: [item.kind.color.opacity(0.18), .clear],
-                                   startPoint: .leading, endPoint: .trailing)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
-        }
-        .buttonStyle(.plain)
-        .contextMenu { ItemMenuItems(item: item) }
-        .padding(.horizontal, 16)
     }
 
     // MARK: - Accesos rápidos (cuadrícula 2 columnas)
@@ -272,7 +208,6 @@ struct HomeView: View {
                         Circle()
                             .strokeBorder(Theme.accentGradient, lineWidth: 1.2)
                             .frame(width: 58, height: 58)
-                            .shadow(color: Theme.accent.opacity(0.5), radius: 8)
                         Image(systemName: "plus")
                             .font(.system(size: 24, weight: .light))
                             .foregroundStyle(.white)
@@ -438,9 +373,77 @@ struct WeekBars: View {
                 Capsule()
                     .fill(isToday ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Color.white.opacity(0.22)))
                     .frame(width: 8, height: max(4, CGFloat(v / top) * 46))
-                    .shadow(color: isToday ? Theme.accent.opacity(0.6) : .clear, radius: 5)
             }
         }
         .frame(maxHeight: .infinity, alignment: .bottom)
+    }
+}
+
+/// Tarjeta "Continuar escuchando": observa el reproductor por su cuenta.
+private struct ResumeCard: View {
+    let item: MediaItem
+    @EnvironmentObject private var app: AppState
+    @EnvironmentObject private var user: UserLibrary
+    @EnvironmentObject private var player: Player
+
+    var body: some View {
+        let isCurrent = player.current?.id == item.id
+        return Button {
+            if isCurrent {
+                if player.isPlaying { app.showNowPlaying = true } else { player.togglePlayPause() }
+            } else {
+                player.play(user.recent, startAt: 0, from: "Continuar escuchando")
+            }
+        } label: {
+            HStack(spacing: 14) {
+                ItemArtwork(item: item, cornerRadius: item.isLive ? 34 : 12)
+                    .frame(width: 68, height: 68)
+                    .overlay(RoundedRectangle(cornerRadius: item.isLive ? 34 : 12, style: .continuous)
+                        .strokeBorder(Theme.hairline, lineWidth: 0.6))
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.kind.icon)
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(item.kind.color)
+                        Eyebrow(text: isCurrent && player.isPlaying ? "Sonando ahora" : "Continuar escuchando",
+                                color: Theme.accent)
+                    }
+                    Text(item.title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(item.artist.isEmpty ? item.kind.label : item.artist)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                if isCurrent && player.isPlaying {
+                    EqualizerBars(animating: true).padding(.trailing, 10)
+                } else {
+                    ZStack {
+                        Circle().fill(Theme.gradient)
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.black.opacity(0.85))
+                            .offset(x: 1.5)
+                    }
+                    .frame(width: 44, height: 44)
+                }
+            }
+            .padding(12)
+            .background {
+                ZStack {
+                    Theme.surface
+                    LinearGradient(colors: [item.kind.color.opacity(0.18), .clear],
+                                   startPoint: .leading, endPoint: .trailing)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
+        }
+        .buttonStyle(.plain)
+        .contextMenu { ItemMenuItems(item: item) }
+        .padding(.horizontal, 16)
     }
 }

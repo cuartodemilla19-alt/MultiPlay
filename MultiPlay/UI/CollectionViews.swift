@@ -85,10 +85,10 @@ struct CollectionHeader<Art: View, Extra: View>: View {
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
                 .background {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(tint)
-                        .blur(radius: 36)
-                        .opacity(0.8)
+                    RadialGradient(colors: [tint.opacity(0.75), tint.opacity(0.25), .clear],
+                                   center: .center, startRadius: 70, endRadius: 200)
+                        .frame(width: 400, height: 400)
+                        .allowsHitTesting(false)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 10)
@@ -150,7 +150,7 @@ struct LocalCollectionView: View {
     var needsAccess = false
     var isImported = false
 
-    @EnvironmentObject private var player: Player
+    private var player: Player { .shared }
     @EnvironmentObject private var library: LibraryStore
     @State private var cover: UIImage?
 
@@ -275,7 +275,7 @@ struct ItemCollectionView: View {
     let emptyText: String
     var onClear: (() -> Void)? = nil
 
-    @EnvironmentObject private var player: Player
+    private var player: Player { .shared }
 
     var body: some View {
         ScrollView {
@@ -334,7 +334,7 @@ struct ItemCollectionView: View {
 struct PlaylistView: View {
     let id: UUID
 
-    @EnvironmentObject private var player: Player
+    private var player: Player { .shared }
     @EnvironmentObject private var user: UserLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var showAdd = false
@@ -675,7 +675,7 @@ struct AddLinkSheet: View {
     var initialText = ""
 
     @EnvironmentObject private var user: UserLibrary
-    @EnvironmentObject private var player: Player
+    private var player: Player { .shared }
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var item: MediaItem?
@@ -814,7 +814,7 @@ struct AddLinkSheet: View {
 // MARK: - Radio en directo
 
 struct RadioView: View {
-    @EnvironmentObject private var player: Player
+    private var player: Player { .shared }
     @EnvironmentObject private var user: UserLibrary
     @State private var query = ""
     @State private var stations: [MediaItem] = []

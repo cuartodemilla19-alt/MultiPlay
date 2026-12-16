@@ -32,27 +32,45 @@ struct ArtworkView: View {
     }
 }
 
-/// Carátula descargada de internet.
+/// Carátula descargada de internet (con caché y reducida al tamaño de pantalla).
 struct RemoteArtwork: View {
     let url: URL?
-    var cornerRadius: CGFloat = 4
-    var placeholder: String = "music.note"
+    var cornerRadius: CGFloat
+    var placeholder: String
+    @State private var image: UIImage?
+
+    private static let maxPixel = 480
+
+    init(url: URL?, cornerRadius: CGFloat = 4, placeholder: String = "music.note") {
+        self.url = url
+        self.cornerRadius = cornerRadius
+        self.placeholder = placeholder
+        // Si ya está en memoria se pinta al momento, sin parpadeo al desplazar.
+        _image = State(initialValue: url.flatMap { RemoteImageCache.shared.cached($0, maxPixel: Self.maxPixel) })
+    }
 
     var body: some View {
         Rectangle()
             .fill(Theme.elevated)
             .overlay {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        Image(systemName: placeholder)
-                            .font(.title3)
-                            .foregroundStyle(Theme.secondaryText)
-                    }
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: placeholder)
+                        .font(.title3)
+                        .foregroundStyle(Theme.secondaryText)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .task(id: url) {
+                guard let url else { image = nil; return }
+                if let hit = RemoteImageCache.shared.cached(url, maxPixel: Self.maxPixel) {
+                    if image !== hit { image = hit }
+                    return
+                }
+                let loaded = await RemoteImageCache.shared.image(url, maxPixel: Self.maxPixel)
+                if !Task.isCancelled { image = loaded }
+            }
     }
 }
 
@@ -158,7 +176,6 @@ struct GradientTile: View {
                     Image(systemName: symbol)
                         .font(.system(size: min(geo.size.width, geo.size.height) * 0.36, weight: .medium))
                         .foregroundStyle(.white)
-                        .shadow(color: .white.opacity(0.35), radius: 6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -201,7 +218,6 @@ struct ItemRow: View {
                                     .strokeBorder(isCurrent ? Theme.accent.opacity(0.8) : Theme.hairline,
                                                   lineWidth: isCurrent ? 1 : 0.6)
                             }
-                            .shadow(color: isCurrent ? Theme.accent.opacity(0.45) : .clear, radius: 8)
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.title)
@@ -404,7 +420,6 @@ struct MediaCard<Art: View>: View {
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(Theme.hairline, lineWidth: 0.6))
-                .shadow(color: .black.opacity(0.5), radius: 14, y: 8)
             VStack(alignment: circle ? .center : .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
@@ -432,7 +447,6 @@ struct GenreCard: View {
             Image(systemName: genre.symbol)
                 .font(.system(size: 40, weight: .light))
                 .foregroundStyle(.white.opacity(0.92))
-                .shadow(color: genre.color, radius: 10)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .padding(12)
             Text(genre.title)
@@ -465,7 +479,6 @@ struct PlayCircleButton: View {
                     .offset(x: isPlaying ? 0 : size * 0.04)
             }
             .frame(width: size, height: size)
-            .shadow(color: Theme.accent.opacity(0.45), radius: 16)
         }
         .buttonStyle(.plain)
     }
@@ -487,7 +500,6 @@ struct Chip: View {
                 .background(selected ? Theme.accent.opacity(0.14) : Color.white.opacity(0.05), in: Capsule())
                 .overlay(Capsule().strokeBorder(selected ? Theme.accent.opacity(0.85) : Theme.hairline,
                                                 lineWidth: selected ? 1 : 0.6))
-                .shadow(color: selected ? Theme.accent.opacity(0.35) : .clear, radius: 8)
         }
         .buttonStyle(.plain)
         .animation(.easeOut(duration: 0.2), value: selected)
@@ -512,7 +524,6 @@ struct EqualizerBars: View {
             }
         }
         .frame(width: 16, height: 14, alignment: .bottom)
-        .shadow(color: color.opacity(0.6), radius: 4)
         .onAppear {
             withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { phase.toggle() }
         }
@@ -534,7 +545,6 @@ struct ProgressLine: View {
                     Capsule().fill(color).frame(width: w)
                 } else {
                     Capsule().fill(Theme.accentGradient).frame(width: w)
-                        .shadow(color: Theme.accent.opacity(0.6), radius: 3)
                 }
             }
         }
@@ -560,7 +570,6 @@ struct ScrubBar: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.14)).frame(height: 3)
                     Capsule().fill(Theme.accentGradient).frame(width: width * fraction, height: 3)
-                        .shadow(color: Theme.accent.opacity(0.7), radius: 4)
                     Circle()
                         .fill(Color.white)
                         .frame(width: dragging ? 16 : 11, height: dragging ? 16 : 11)

@@ -14,7 +14,7 @@ struct SearchView: View {
 
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var library: LibraryStore
-    @EnvironmentObject private var player: Player
+    private var player: Player { .shared }
 
     @State private var query = ""
     @State private var filter: Filter = .all
@@ -117,7 +117,6 @@ struct SearchView: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
             .strokeBorder(focused ? AnyShapeStyle(Theme.accentGradient) : AnyShapeStyle(Theme.hairline),
                           lineWidth: focused ? 1 : 0.6))
-        .shadow(color: focused ? Theme.accent.opacity(0.3) : .clear, radius: 12)
         .animation(.easeOut(duration: 0.2), value: focused)
     }
 

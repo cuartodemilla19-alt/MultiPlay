@@ -14,7 +14,7 @@ struct LibraryView: View {
 
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var user: UserLibrary
-    @EnvironmentObject private var player: Player
+    private var player: Player { .shared }
     @State private var filter: Filter?
     @State private var importing = false
     @State private var showLink = false
@@ -84,7 +84,6 @@ struct LibraryView: View {
                     .frame(width: 40, height: 40)
                     .background(Theme.surface, in: Circle())
                     .overlay(Circle().strokeBorder(Theme.accentGradient, lineWidth: 0.9))
-                    .shadow(color: Theme.accent.opacity(0.35), radius: 8)
             }
         }
         .padding(.horizontal, 16)
@@ -130,7 +129,7 @@ struct LibraryView: View {
     }
 
     private var overview: some View {
-        VStack(spacing: 4) {
+        LazyVStack(spacing: 4) {
             NavigationLink(value: LibraryRoute.liked) {
                 row(title: "Canciones que te gustan",
                     subtitle: "Playlist · \(Theme.songs(user.liked.count))",
@@ -271,7 +270,7 @@ struct LibraryView: View {
     // MARK: - Listas filtradas
 
     private var playlistsList: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        LazyVStack(alignment: .leading, spacing: 4) {
             Button {
                 Prompt.newPlaylist { list in path.append(LibraryRoute.playlist(list.id)) }
             } label: {

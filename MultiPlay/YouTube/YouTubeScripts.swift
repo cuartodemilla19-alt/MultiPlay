@@ -209,19 +209,25 @@ enum YouTubeScripts {
           if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) {
             v.currentTime = v.duration - 0.05;
           }
-          if (v.paused) { var pp = v.play(); if (pp && pp.catch) pp.catch(function () {}); }
+          // En espera (otra fuente suena) no se reanuda: solo se deja pasar el anuncio en silencio.
+          if (v.paused && !window.__mpHold) { var pp = v.play(); if (pp && pp.catch) pp.catch(function () {}); }
         } else if (v && v.__mpAd) {
           v.__mpAd = false;
-          v.muted = !!v.__mpWasMuted;
+          v.muted = !!v.__mpWasMuted || !!window.__mpHold;
           try { v.playbackRate = v.__mpRate || 1; } catch (e) {}
         }
 
-        var skips = document.querySelectorAll(
-          '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, ' +
-          '.ytp-ad-skip-button-slot button, .ytp-ad-skip-button-container button, button[id^="skip-button"]');
-        for (var i = 0; i < skips.length; i++) { try { skips[i].click(); } catch (e) {} }
-        var close = document.querySelector('.ytp-ad-overlay-close-button');
-        if (close) close.click();
+        // Los botones de saltar solo se buscan durante un anuncio (buscar en toda la página cuesta).
+        if (ad) {
+          var skips = document.querySelectorAll(
+            '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, ' +
+            '.ytp-ad-skip-button-slot button, .ytp-ad-skip-button-container button, button[id^="skip-button"]');
+          for (var i = 0; i < skips.length; i++) { try { skips[i].click(); } catch (e) {} }
+        }
+        if (p && p.classList.contains('ytp-ad-overlay-open')) {
+          var close = document.querySelector('.ytp-ad-overlay-close-button');
+          if (close) close.click();
+        }
         return ad;
       }
 
@@ -233,7 +239,7 @@ enum YouTubeScripts {
         var bd = document.querySelector('tp-yt-iron-overlay-backdrop');
         if (bd) bd.remove();
         var v = video();
-        if (v && v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
+        if (v && v.paused && !window.__mpHold) { var p = v.play(); if (p && p.catch) p.catch(function () {}); }
       }
 
       // Aviso de cookies (UE): se rechazan automáticamente, como hace Brave.
@@ -344,13 +350,21 @@ enum YouTubeScripts {
         return eq.quiet >= 10;
       }
 
-      var lastAd = false;
+      // Ritmo adaptable: rápido solo si hay vídeo sonando o un anuncio; en reposo, casi nada.
+      var lastAd = false, tickCount = 0;
       function tick() {
+        tickCount++;
+        var v = video();
+        var busy = lastAd || (v && !v.paused);
+        if (!busy && tickCount % 4 !== 0) return;
         try { lastAd = handleAds(); } catch (e) {}
-        try { if (window.__mpBlock !== false) removeEnforcement(); } catch (e) {}
+        if (tickCount % 4 === 0) { try { if (window.__mpBlock !== false) removeEnforcement(); } catch (e) {} }
       }
 
-      function report() {
+      // Solo se manda un informe a la app si algo cambió; mientras suena, dos por segundo
+      // (para la barra de progreso); en pausa, uno cada 5 s como señal de vida.
+      var lastKey = '', lastPost = 0;
+      function report(force) {
         var v = video();
         var md = navigator.mediaSession && navigator.mediaSession.metadata;
         var art = '';
@@ -358,7 +372,7 @@ enum YouTubeScripts {
         var s = window.__mpStats || { pruned: 0, skipped: 0 };
         var silent = false;
         try { silent = eqSilent(); } catch (e) {}
-        post({
+        var m = {
           title: (md && md.title) || document.title.replace(/ - YouTube( Music)?$/, ''),
           artist: (md && md.artist) || '',
           artwork: art,
@@ -366,23 +380,35 @@ enum YouTubeScripts {
           duration: v && isFinite(v.duration) ? v.duration : 0,
           paused: v ? v.paused : true,
           ended: v ? !!v.ended : false,
+          muted: v ? !!v.muted : false,
           vid: playerVideoId(),
           error: playerError(),
           ad: lastAd,
           hold: !!window.__mpHold,
           gesture: Date.now() - (window.__mpLastGesture || 0) < 10000,
+          gestureAt: window.__mpLastGesture || 0,
           eqSilent: silent,
           blocked: (s.pruned || 0) + (s.skipped || 0)
-        });
+        };
+        var key = [m.title, m.artist, m.artwork, Math.round(m.duration), m.paused, m.ended, m.muted, m.vid,
+                   m.error, m.ad, m.hold, m.gestureAt, m.eqSilent, m.blocked].join('|');
+        var now = Date.now();
+        if (force !== true && key === lastKey && m.paused && !m.ad && now - lastPost < 5000) return;
+        lastKey = key;
+        lastPost = now;
+        post(m);
       }
 
       setInterval(tick, 250);
       setInterval(report, 500);
-      setInterval(handleConsent, 1000);
+      var consentTimer = setInterval(function () {
+        handleConsent();
+        if (consentTries >= 30) clearInterval(consentTimer);
+      }, 1000);
       handleConsent();
-      document.addEventListener('play', function () { tick(); report(); }, true);
-      document.addEventListener('pause', report, true);
-      document.addEventListener('ended', function () { tick(); report(); }, true);
+      document.addEventListener('play', function () { tick(); report(true); }, true);
+      document.addEventListener('pause', function () { report(true); }, true);
+      document.addEventListener('ended', function () { tick(); report(true); }, true);
     })();
     """#
 }

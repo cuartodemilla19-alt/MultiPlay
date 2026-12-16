@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 struct Playlist: Identifiable, Codable, Hashable {
     var id = UUID()
@@ -199,6 +199,7 @@ final class UserLibrary: ObservableObject {
 
     func countPlay(_ item: MediaItem) {
         stats.plays[item.id, default: 0] += 1
+        topCache = nil
         stats.known[item.id] = item
         statsDirty = true
     }
@@ -222,6 +223,7 @@ final class UserLibrary: ObservableObject {
     func clearStats() {
         objectWillChange.send()
         stats = PlayStats()
+        topCache = nil
         saveNow()
     }
 
@@ -230,11 +232,17 @@ final class UserLibrary: ObservableObject {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
+    /// Se calcula una vez y se guarda hasta la siguiente reproducción contada
+    /// (Inicio, Biblioteca y CarPlay lo consultan muchas veces).
+    private var topCache: [(item: MediaItem, plays: Int)]?
+
     var topItems: [(item: MediaItem, plays: Int)] {
+        if let topCache { return topCache }
         var result: [(item: MediaItem, plays: Int)] = []
         for entry in stats.plays.sorted(by: { $0.value > $1.value }) {
             if let item = stats.known[entry.key] { result.append((item: item, plays: entry.value)) }
         }
+        topCache = result
         return result
     }
 
@@ -276,12 +284,22 @@ final class UserLibrary: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
+    /// Escritura en disco fuera del hilo principal (la interfaz no se para mientras se guarda).
+    private static let ioQueue = DispatchQueue(label: "multiplay.library.save", qos: .utility)
+
     func saveNow() {
         saveWork?.cancel()
         saveWork = nil
         statsDirty = false
         let snap = Snapshot(playlists: playlists, liked: liked, recent: recent, hidden: hidden, stats: stats)
-        guard let data = try? JSONEncoder().encode(snap) else { return }
-        try? data.write(to: Self.fileURL, options: .atomic)
+        let url = Self.fileURL
+        // Unos segundos de margen por si la app pasa a segundo plano mientras escribe.
+        let task = UIApplication.shared.beginBackgroundTask(withName: "SaveLibrary")
+        Self.ioQueue.async {
+            if let data = try? JSONEncoder().encode(snap) { try? data.write(to: url, options: .atomic) }
+            DispatchQueue.main.async {
+                if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+            }
+        }
     }
 }

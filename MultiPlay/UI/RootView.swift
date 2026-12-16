@@ -2,7 +2,6 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var app: AppState
-    @EnvironmentObject private var youtube: YouTubeController
 
     var body: some View {
         TabView(selection: $app.tab) {
@@ -28,7 +27,7 @@ struct RootView: View {
             // Los reproductores web viven en la ventana desde el inicio
             // para que puedan sonar aunque no se abra su pestaña.
             DispatchQueue.main.async {
-                WebViewParking.parkIfNeeded(youtube.webView)
+                WebViewParking.parkIfNeeded(YouTubeController.shared.webView)
                 WebViewParking.parkIfNeeded(SoundCloudPlayer.shared.webView)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -84,7 +83,6 @@ struct MiniPlayerView: View {
                 ArtworkView(image: info.artwork, placeholder: info.icon, cornerRadius: 9)
                     .frame(width: 42, height: 42)
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
-                    .shadow(color: info.isPlaying ? Theme.accent.opacity(0.35) : .clear, radius: 8)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(info.title)
                         .font(.system(size: 14, weight: .semibold))
@@ -123,7 +121,6 @@ struct MiniPlayerView: View {
                                 .foregroundStyle(.black.opacity(0.85))
                                 .frame(width: 34, height: 34)
                                 .background(Circle().fill(Color.white))
-                                .shadow(color: Theme.accent.opacity(info.isPlaying ? 0.5 : 0), radius: 8)
                         }
                     }
                     .frame(width: 42, height: 42)
@@ -149,7 +146,6 @@ struct MiniPlayerView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
-        .shadow(color: .black.opacity(0.55), radius: 18, y: 8)
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
         .contentShape(Rectangle())
@@ -177,7 +173,7 @@ struct MiniPlayerView: View {
                 LiveProgressLine(progress: player.progress)
             }
         case .browser:
-            ProgressLine(progress: youtube.duration > 0 ? youtube.currentTime / youtube.duration : 0)
+            LiveProgressLine(progress: youtube.browserProgress)
         case .spotify:
             ProgressLine(progress: 0)
         }

@@ -119,27 +119,21 @@ extension View {
     }
 }
 
-/// Fondo negro profundo con dos halos de luz difuminados arriba.
+/// Fondo negro profundo con dos halos de luz arriba. Son degradados radiales
+/// (no desenfoques): mismo aspecto, casi sin coste para la GPU.
 struct AuroraBackground: View {
     var tint: Color? = nil
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
-            ZStack(alignment: .top) {
+            ZStack {
                 Theme.background
-                Circle()
-                    .fill((tint ?? Theme.violet).opacity(0.30))
-                    .frame(width: w * 1.1, height: w * 1.1)
-                    .blur(radius: 110)
-                    .offset(x: -w * 0.35, y: -w * 0.75)
-                Circle()
-                    .fill(Theme.cyan.opacity(0.16))
-                    .frame(width: w * 0.9, height: w * 0.9)
-                    .blur(radius: 110)
-                    .offset(x: w * 0.45, y: -w * 0.55)
+                RadialGradient(colors: [(tint ?? Theme.violet).opacity(0.30), (tint ?? Theme.violet).opacity(0.10), .clear],
+                               center: UnitPoint(x: 0.12, y: -0.04), startRadius: 0, endRadius: w * 1.0)
+                RadialGradient(colors: [Theme.cyan.opacity(0.15), Theme.cyan.opacity(0.04), .clear],
+                               center: UnitPoint(x: 0.95, y: 0.0), startRadius: 0, endRadius: w * 0.85)
             }
-            .frame(width: w, height: geo.size.height, alignment: .top)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)

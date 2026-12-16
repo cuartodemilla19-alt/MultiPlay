@@ -35,9 +35,11 @@ final class YouTubeController: NSObject, ObservableObject {
     @Published private(set) var artist = ""
     @Published private(set) var artwork: UIImage?
     @Published private(set) var isPlaying = false
-    @Published private(set) var currentTime: Double = 0
-    @Published private(set) var duration: Double = 0
     @Published private(set) var adShowing = false
+    /// Posición del vídeo del navegador: va aparte para que solo se redibujen las barras de progreso.
+    let browserProgress = PlaybackProgress()
+    var currentTime: Double { browserProgress.elapsed }
+    var duration: Double { browserProgress.duration }
 
     // MARK: Navegador y bloqueador
     @Published private(set) var canGoBack = false
@@ -64,6 +66,9 @@ final class YouTubeController: NSObject, ObservableObject {
     private var webEQPending = true
     private var videoLayout = false
     private var eqSilenceHandled = Date.distantPast
+    /// Cuándo se le quitó el audio a la página por última vez (cambio a otra canción o fuente).
+    private var silencedAt = Date.distantPast
+    private var lastStraySilence = Date.distantPast
 
     private var pageVideoID = ""
     private var pagePlaying = false
@@ -85,6 +90,10 @@ final class YouTubeController: NSObject, ObservableObject {
     """
     private static let releaseHold = """
     (function(){window.__mpHold=false;var v=document.querySelector('video');if(v&&!v.__mpAd){v.muted=false;}})();
+    """
+    private static let silenceScript = """
+    (function(){window.__mpUserPause=Date.now();window.__mpHold=true;var p=document.getElementById('movie_player');\
+    if(p&&p.pauseVideo){p.pauseVideo();}var v=document.querySelector('video');if(v){v.pause();}})();
     """
     private static let holdPause = """
     (function(){var v=document.querySelector('video');if(v){v.muted=true;v.pause();}\
@@ -116,10 +125,10 @@ final class YouTubeController: NSObject, ObservableObject {
         webView.navigationDelegate = self
         observations = [
             webView.observe(\.canGoBack, options: [.new]) { [weak self] wv, _ in
-                DispatchQueue.main.async { self?.canGoBack = wv.canGoBack }
+                DispatchQueue.main.async { if self?.canGoBack != wv.canGoBack { self?.canGoBack = wv.canGoBack } }
             },
             webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
-                DispatchQueue.main.async { self?.isLoading = wv.isLoading }
+                DispatchQueue.main.async { if self?.isLoading != wv.isLoading { self?.isLoading = wv.isLoading } }
             }
         ]
         loadFavorites()
@@ -253,11 +262,28 @@ final class YouTubeController: NSObject, ObservableObject {
 
     func stopBackend() {
         guard nativeID != nil else { return }
-        js(Self.pauseScript)
         nativeID = nil
         nativeItem = nil
         awaitingStart = false
         holdActive = false
+        silencePage()
+    }
+
+    /// La página deja de tener el audio: se pausa, queda "en espera" (si arranca sola se
+    /// silencia) y se cancela cualquier arranque pendiente. Un toque del usuario la libera.
+    private func silencePage() {
+        silencedAt = Date()
+        autoplayUntil = .distantPast
+        wasPlayingBeforeBackground = false
+        if isPlaying { isPlaying = false }
+        js(Self.silenceScript)
+    }
+
+    /// La página se ha puesto a sonar sola mientras suena otra cosa.
+    private func silenceStrayPlayback() {
+        guard Date().timeIntervalSince(lastStraySilence) > 0.8 else { return }
+        lastStraySilence = Date()
+        js(Self.silenceScript)
     }
 
     func pauseBackend() {
@@ -324,7 +350,7 @@ final class YouTubeController: NSObject, ObservableObject {
             guard let self else { return }
             if self.scriptsHold != hold { self.installScripts(hold: hold) }
             self.autoplayUntil = hold ? .distantPast : Date().addingTimeInterval(25)
-            self.loadError = nil
+            if self.loadError != nil { self.loadError = nil }
             self.webEQPending = true
             self.webView.load(URLRequest(url: url))
         }
@@ -373,7 +399,7 @@ final class YouTubeController: NSObject, ObservableObject {
                 self.autoplayUntil = Date().addingTimeInterval(25)
                 AudioRouter.shared.activate(.browser)
             }
-            self.loadError = nil
+            if self.loadError != nil { self.loadError = nil }
             self.webView.load(URLRequest(url: url))
         }
     }
@@ -390,13 +416,14 @@ final class YouTubeController: NSObject, ObservableObject {
     func goBack() { webView.goBack() }
 
     func reload() {
-        loadError = nil
+        if loadError != nil { loadError = nil }
         if webView.url == nil { loadHomeIfNeeded() } else { webView.reload() }
     }
 
+    /// Otro motor toma el audio (reproductor de la app o Spotify).
     func pauseBrowserVideo() {
-        guard nativeID == nil, pagePlaying else { return }
-        js(Self.pauseScript)
+        guard nativeID == nil else { return }
+        silencePage()
     }
 
     func browserPlay() { js(Self.releaseHold + Self.playScript) }
@@ -407,7 +434,7 @@ final class YouTubeController: NSObject, ObservableObject {
     func browserSeek(to s: Double) {
         guard s.isFinite else { return }
         js("(function(){var v=document.querySelector('video');if(v){v.currentTime=\(s);}})();")
-        currentTime = s
+        browserProgress.update(elapsed: s, duration: duration)
     }
 
     private func js(_ source: String) {
@@ -521,19 +548,34 @@ final class YouTubeController: NSObject, ObservableObject {
             return
         }
 
-        // Modo navegador: los datos salen de la página.
+        // Modo navegador. Si suena otra cosa (canción del iPhone, Spotify…), la página solo
+        // puede quedarse con el audio si el usuario la ha tocado después de que se silenciara
+        // o si se abrió un vídeo a propósito. Así no la "secuestran" los informes atrasados,
+        // la carga de una página pendiente, los anuncios ni las vistas previas.
+        if playing && AudioRouter.shared.active != .browser {
+            let muted = body["muted"] as? Bool ?? false
+            let touchedAt = (body["gestureAt"] as? Double ?? 0) / 1000
+            let asked = Date() < autoplayUntil || touchedAt > silencedAt.timeIntervalSince1970
+            let audible = !muted || ad
+            guard asked && audible else {
+                if audible { silenceStrayPlayback() }
+                return
+            }
+            AudioRouter.shared.activate(.browser)
+        }
+
         let wasPlaying = isPlaying
         let oldTitle = title
-        title = body["title"] as? String ?? ""
-        artist = body["artist"] as? String ?? ""
-        currentTime = t
-        duration = d
-        isPlaying = playing
+        let newTitle = body["title"] as? String ?? ""
+        let newArtist = body["artist"] as? String ?? ""
+        if newTitle != title { title = newTitle }
+        if newArtist != artist { artist = newArtist }
+        if playing != isPlaying { isPlaying = playing }
+        browserProgress.update(elapsed: t, duration: d)
         if let art = body["artwork"] as? String, !art.isEmpty, art != artworkURL {
             artworkURL = art
             fetchArtwork(art)
         }
-        if playing && !wasPlaying { AudioRouter.shared.activate(.browser) }
         trackBrowserListening(vid: vid, playing: playing, ad: ad, duration: d)
         if AudioRouter.shared.active == .browser,
            isPlaying != wasPlaying || title != oldTitle || Date().timeIntervalSince(lastPublish) > 5 {
@@ -686,7 +728,7 @@ final class YouTubeController: NSObject, ObservableObject {
     }
 
     fileprivate func pageFinishedLoading() {
-        loadError = nil
+        if loadError != nil { loadError = nil }
         if videoLayout { setVideoLayout(true) }
         guard Date() < autoplayUntil else { return }
         // Da tiempo al reproductor de YouTube a inicializarse y lo arranca.
@@ -701,7 +743,7 @@ final class YouTubeController: NSObject, ObservableObject {
 
 extension YouTubeController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        loadError = nil
+        if loadError != nil { loadError = nil }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

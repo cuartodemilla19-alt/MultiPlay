@@ -16,7 +16,11 @@ final class ArtworkCache {
         var image: UIImage?
         switch track.origin {
         case .library:
-            image = await MainActor.run { track.mediaItem?.artwork?.image(at: CGSize(width: 120, height: 120)) }
+            // La app Música a veces devuelve la carátula a tamaño completo: se reduce (fuera del hilo principal).
+            let raw = await MainActor.run { track.mediaItem?.artwork?.image(at: CGSize(width: 120, height: 120)) }
+            if let raw {
+                image = raw.size.width > 200 ? (raw.preparingThumbnail(of: CGSize(width: 180, height: 180)) ?? raw) : raw
+            }
         case .file:
             if let full = await track.loadArtwork() {
                 image = full.preparingThumbnail(of: CGSize(width: 120, height: 120)) ?? full
@@ -36,11 +40,7 @@ enum ArtworkLoader {
             return await track.loadArtwork()
         default:
             guard let url = item.artworkURL else { return nil }
-            var request = URLRequest(url: url)
-            request.cachePolicy = .returnCacheDataElseLoad
-            request.timeoutInterval = 15
-            guard let (data, _) = try? await URLSession.shared.data(for: request) else { return nil }
-            return UIImage(data: data)
+            return await RemoteImageCache.shared.image(url, maxPixel: 1000)
         }
     }
 }

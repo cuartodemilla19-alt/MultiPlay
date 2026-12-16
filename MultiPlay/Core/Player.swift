@@ -11,6 +11,14 @@ enum RepeatMode: String {
 final class PlaybackProgress: ObservableObject {
     @Published fileprivate(set) var elapsed: Double = 0
     @Published fileprivate(set) var duration: Double = 0
+
+    /// Solo avisa a la interfaz si el cambio se nota (evita redibujar por décimas de segundo).
+    func update(elapsed e: Double, duration d: Double) {
+        let e = e.isFinite ? max(0, e) : 0
+        let d = d.isFinite ? max(0, d) : 0
+        if abs(elapsed - e) > 0.25 { elapsed = e }
+        if abs(duration - d) > 0.5 { duration = d }
+    }
 }
 
 /// Reproductor central: una sola cola que puede mezclar música del iPhone, YouTube,
@@ -524,7 +532,8 @@ final class Player: ObservableObject {
             pause()
             AppState.shared.toast("Temporizador: música en pausa")
         }
-        if current != nil, now.timeIntervalSince(lastSessionSave) > 6 { saveSession() }
+        // En pausa no cambia nada: la sesión ya se guardó al pausar.
+        if isPlaying, current != nil, now.timeIntervalSince(lastSessionSave) > 10 { saveSession() }
         if now.timeIntervalSince(lastStatsSave) > 20 {
             lastStatsSave = now
             library.saveStatsIfNeeded()
