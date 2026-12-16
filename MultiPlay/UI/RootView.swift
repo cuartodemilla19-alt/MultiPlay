@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct RootView: View {
+    @EnvironmentObject private var youtube: YouTubeController
+
     var body: some View {
         TabView {
             LibraryView()
@@ -10,81 +12,80 @@ struct RootView: View {
             SpotifyView()
                 .tabItem { Label("Spotify", systemImage: "dot.radiowaves.left.and.right") }
         }
+        .tint(Theme.cyan)
+        .onAppear {
+            // El navegador de YouTube se mantiene en la ventana desde el inicio
+            // para que pueda sonar aunque no se abra su pestaña.
+            DispatchQueue.main.async { WebViewParking.parkIfNeeded(youtube.webView) }
+        }
     }
 }
 
-/// Mini reproductor que muestra la fuente activa (local, YouTube o Spotify).
+/// Mini reproductor flotante: muestra la fuente activa y abre "Ahora suena" al tocarlo.
 struct MiniPlayerView: View {
     @EnvironmentObject private var router: AudioRouter
     @EnvironmentObject private var local: LocalPlayer
     @EnvironmentObject private var youtube: YouTubeController
     @EnvironmentObject private var spotify: SpotifyController
+    @State private var showFull = false
 
-    private struct Info {
-        let title: String
-        let subtitle: String
-        let artwork: UIImage?
-        let isPlaying: Bool
-        let icon: String
-    }
-
-    private var info: Info? {
-        switch router.active {
-        case .local:
-            guard let t = local.current else { return nil }
-            return Info(title: t.title, subtitle: t.artist, artwork: local.artwork, isPlaying: local.isPlaying, icon: "music.note")
-        case .youtube:
-            guard !youtube.title.isEmpty else { return nil }
-            return Info(title: youtube.title, subtitle: youtube.adShowing ? "Saltando anuncio…" : youtube.artist,
-                        artwork: youtube.artwork, isPlaying: youtube.isPlaying, icon: "play.rectangle.fill")
-        case .spotify:
-            guard !spotify.trackName.isEmpty else { return nil }
-            return Info(title: spotify.trackName, subtitle: spotify.artistName, artwork: spotify.artwork,
-                        isPlaying: !spotify.isPaused, icon: "dot.radiowaves.left.and.right")
+    var body: some View {
+        VStack(spacing: 0) {
+            if let info = PlaybackInfo.current(router: router, local: local, youtube: youtube, spotify: spotify) {
+                card(info)
+            }
+        }
+        .fullScreenCover(isPresented: $showFull) {
+            NowPlayingView()
+                .environmentObject(router)
+                .environmentObject(local)
+                .environmentObject(youtube)
+                .environmentObject(spotify)
         }
     }
 
-    var body: some View {
-        if let info {
+    private func card(_ info: PlaybackInfo) -> some View {
+        VStack(spacing: 0) {
             HStack(spacing: 12) {
-                ArtworkView(image: info.artwork, placeholder: info.icon)
-                    .frame(width: 44, height: 44)
+                ArtworkView(image: info.artwork, placeholder: Theme.icon(for: info.source), cornerRadius: 10)
+                    .frame(width: 46, height: 46)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(info.title).font(.subheadline.bold()).lineLimit(1)
-                    Text(info.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(info.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Circle().fill(Theme.color(for: info.source)).frame(width: 6, height: 6)
+                        Text(info.subtitle).lineLimit(1)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 }
-                Spacer()
-                Button { router.previous() } label: { Image(systemName: "backward.fill") }
+                Spacer(minLength: 8)
                 Button { router.togglePlayPause() } label: {
-                    Image(systemName: info.isPlaying ? "pause.fill" : "play.fill").font(.title2)
+                    Image(systemName: info.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.title2)
+                        .frame(width: 40, height: 40)
                 }
-                Button { router.next() } label: { Image(systemName: "forward.fill") }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-            .padding(.horizontal, 8)
-            .padding(.bottom, 4)
-        }
-    }
-}
-
-struct ArtworkView: View {
-    let image: UIImage?
-    let placeholder: String
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                ZStack {
-                    Color.secondary.opacity(0.2)
-                    Image(systemName: placeholder).foregroundStyle(.secondary)
+                Button { router.next() } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.title3)
+                        .frame(width: 36, height: 40)
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            ProgressLine(progress: info.duration > 0 ? info.elapsed / info.duration : 0,
+                         color: Theme.color(for: info.source))
         }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .foregroundStyle(.primary)
+        .buttonStyle(.plain)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.08)))
+        .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+        .contentShape(Rectangle())
+        .onTapGesture { showFull = true }
     }
 }

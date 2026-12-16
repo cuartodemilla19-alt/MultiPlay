@@ -14,6 +14,9 @@ final class LibraryStore: ObservableObject {
 
     var allTracks: [Track] { deviceTracks + tracks }
 
+    /// Acceso rápido a los MPMediaItem por persistentID (solo desde el hilo principal).
+    private(set) var itemsByID: [UInt64: MPMediaItem] = [:]
+
     static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "wav", "aif", "aiff", "caf", "flac", "alac", "mp4"]
 
     static var documents: URL {
@@ -56,9 +59,14 @@ final class LibraryStore: ObservableObject {
         MPMediaLibrary.default().beginGeneratingLibraryChangeNotifications()
         DispatchQueue.global(qos: .userInitiated).async {
             let items = MPMediaQuery.songs().items ?? []
+            var map: [UInt64: MPMediaItem] = [:]
+            for item in items { map[item.persistentID] = item }
             let list = items.map(Track.init(item:))
                 .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-            DispatchQueue.main.async { self.deviceTracks = list }
+            DispatchQueue.main.async {
+                self.itemsByID = map
+                self.deviceTracks = list
+            }
         }
     }
 

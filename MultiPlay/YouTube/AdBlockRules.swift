@@ -4,7 +4,7 @@ import Foundation
 /// que usan Brave y los bloqueadores de Safari en iOS. Se aplican a nivel de red
 /// antes de que la petición salga del teléfono.
 enum AdBlockRules {
-    static let identifier = "MultiPlayAdBlock-v2"   // súbelo (v3, v4…) si cambias las reglas
+    static let identifier = "MultiPlayAdBlock-v3"   // súbelo (v4, v5…) si cambias las reglas
 
     /// Dominios de publicidad y rastreo bloqueados por completo.
     private static let blockedHosts = [
@@ -46,7 +46,18 @@ enum AdBlockRules {
         "#masthead-ad",
         ".ytp-ad-overlay-container",
         ".ytp-ad-message-container",
-        "ytmusic-mealbar-promo-renderer"
+        "ytmusic-mealbar-promo-renderer",
+        "ytm-display-ad-renderer",
+        "ytm-in-feed-ad-layout-renderer",
+        "ytm-ad-slot-renderer",
+        "ytm-promoted-sparkles-text-search-renderer",
+        "ytd-display-ad-renderer",
+        "ytd-promoted-video-renderer",
+        "ytd-player-legacy-desktop-watch-ads-renderer",
+        "ytd-enforcement-message-view-model",
+        "ytm-enforcement-message-view-model",
+        ".ytp-ad-image-overlay",
+        ".ytp-ad-text-overlay"
     ]
 
     static var json: String {

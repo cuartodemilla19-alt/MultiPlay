@@ -38,6 +38,8 @@ final class AudioRouter: ObservableObject {
         if source != .local { LocalPlayer.shared.pause() }
         if source != .youtube { YouTubeController.shared.pause() }
         if source != .spotify { SpotifyController.shared.pause() }
+        // La sesión de audio activa es lo que permite seguir sonando con la pantalla bloqueada.
+        if source != .spotify { try? AVAudioSession.sharedInstance().setActive(true) }
     }
 
     var isPlaying: Bool {

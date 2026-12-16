@@ -47,12 +47,27 @@ Límites:
 
 Alternativas: alquilar un Mac en la nube (MacinCloud, AWS EC2 Mac, Scaleway) y usar Xcode por escritorio remoto, o Codemagic, que tiene plan gratuito y puede firmar y subir a TestFlight si tienes cuenta de pago.
 
-## CarPlay: permiso de Apple
+## CarPlay (requiere cuenta de pago y aprobación de Apple)
 
-Las apps de audio para CarPlay necesitan el entitlement `com.apple.developer.carplay-audio`:
+iOS solo muestra una app en CarPlay si está firmada con el permiso `com.apple.developer.carplay-audio`, y ese permiso **solo lo concede Apple a cuentas de desarrollador de pago**. Con una cuenta gratuita (Impactor / Sideloadly) es imposible: el código de CarPlay ya está en la app, pero iOS no lo activará.
 
-- **En el simulador** funciona sin aprobación.
-- **En un iPhone y un coche reales** tienes que solicitarlo en <https://developer.apple.com/contact/carplay/>. Necesitas una cuenta de Apple Developer de pago (99 USD al año). Con una cuenta gratuita, la firma falla mientras el entitlement esté en el proyecto. Para probar la app sin CarPlay en tu iPhone, quita esa línea de `project.yml`.
+Pasos, cuando quieras hacerlo:
+
+1. Únete al **Apple Developer Program** (99 USD/año) en <https://developer.apple.com/programs/>.
+2. Solicita el permiso **CarPlay Audio** en <https://developer.apple.com/contact/carplay/>. Apple puede tardar semanas y no garantiza la aprobación.
+3. En *Certificates, IDs & Profiles → Identifiers* crea un App ID propio (por ejemplo `com.tunombre.multiplay`). Cuando Apple apruebe, activa ahí la capacidad **CarPlay Audio**.
+4. En **App Store Connect → Apps** crea una app nueva con ese bundle ID.
+5. En **App Store Connect → Usuarios y acceso → Integraciones → App Store Connect API** genera una clave con rol **Administrador** y descarga el `.p8`.
+6. En GitHub, *Settings → Secrets and variables → Actions*, crea estos secretos:
+   - `APPLE_TEAM_ID`: tu Team ID (10 caracteres).
+   - `APP_BUNDLE_ID`: el bundle ID del paso 3.
+   - `ASC_KEY_ID` y `ASC_ISSUER_ID`: aparecen junto a la clave.
+   - `ASC_KEY_P8_BASE64`: el `.p8` en base64. Se obtiene en PowerShell con
+     `[Convert]::ToBase64String([IO.File]::ReadAllBytes("AuthKey_XXXX.p8"))`.
+7. Pestaña **Actions → TestFlight (firmado, con CarPlay) → Run workflow**. Mientras Apple no apruebe CarPlay, desmarca la casilla *Incluir CarPlay*.
+8. Instala **TestFlight** en el iPhone y desde ahí MultiPlay. Al conectar el iPhone al coche, MultiPlay aparecerá en CarPlay.
+
+Con TestFlight cada versión dura **90 días**, sin el límite de 7 días de la cuenta gratuita. Para probar CarPlay sin cuenta de pago solo queda el simulador de Xcode en un Mac.
 
 ## Spotify
 
@@ -73,17 +88,19 @@ Archivos en `MultiPlay/YouTube/`:
 
 - `AdBlockRules.swift`: lista `WKContentRuleList`, el mismo motor que usan Brave y los bloqueadores de Safari. Bloquea dominios de anuncios y rastreo (doubleclick, googlesyndication…) y rutas de anuncios de YouTube, y oculta banners con CSS.
 - `YouTubeScripts.swift`:
-  - Elimina `adPlacements` y `playerAds` de las respuestas del reproductor antes de que YouTube las lea, como hace el filtro *json-prune* de uBlock Origin.
-  - Si se cuela algún anuncio, lo silencia, lo adelanta al final y pulsa "Omitir".
-  - Hace que la página parezca siempre visible, para que no se pause al bloquear la pantalla.
+  - **Bloqueo fuerte** (activado por defecto, se desactiva en el menú ⋯): elimina `adPlacements`, `adSlots` y `playerAds` de los datos del reproductor antes de que YouTube los lea. Lo hace en todas las vías por las que llegan (JSON.parse, fetch, XHR y los datos incrustados en la página), como el filtro *json-prune* de uBlock Origin.
+  - Si se cuela algún anuncio, lo silencia, lo acelera ×16, lo adelanta al final y pulsa "Omitir". También quita el aviso anti-bloqueador.
+  - Hace que la página parezca siempre visible y con foco. Si iOS pausa el vídeo al bloquear la pantalla, lo reanuda; es la misma técnica que la reproducción en segundo plano de Brave.
   - Expone siguiente/anterior y envía título, artista y carátula a la pantalla de bloqueo y a CarPlay.
+- `WebViewParking.swift`: mantiene el navegador dentro de la ventana aunque cambies de pestaña, para que WebKit no lo detenga.
+- La barra superior de la pestaña YouTube muestra cuántos anuncios se han bloqueado.
 
 Si cambias las reglas, sube la versión en `AdBlockRules.identifier` (`-v2`, `-v3`…) para que se vuelvan a compilar.
 
 ### Limitaciones de YouTube (importante)
 
 - **CarPlay no permite vídeo ni webs.** En el coche YouTube funciona solo como audio, controlado desde la lista de CarPlay. La página vive en el iPhone.
-- **Reproducción en segundo plano:** el script de visibilidad y el modo de audio en segundo plano suelen bastar, pero iOS puede suspender WebKit en algunas versiones. Si se corta, deja la app abierta en la pestaña YouTube o usa Picture-in-Picture.
+- **Pantalla bloqueada:** la música de la Biblioteca suena siempre en segundo plano. En YouTube, iOS pausa los vídeos web al bloquear y la app los reanuda automáticamente. Si en alguna versión de iOS se quedara en pausa, pulsa ▶ en la pantalla de bloqueo.
 - **YouTube cambia a menudo** su web y su forma de servir anuncios (algunos ya van insertados en el propio stream). Cuando deje de funcionar, habrá que actualizar las reglas y los selectores, igual que hacen Brave y uBlock.
 - **App Store:** una app que bloquea anuncios de YouTube y reproduce su audio en segundo plano incumple los Términos de servicio de YouTube y casi seguro sería rechazada en la revisión. Este proyecto está pensado para **uso personal**: instálalo desde Xcode o TestFlight interno. La alternativa oficial es YouTube Premium.
 
@@ -103,6 +120,5 @@ MultiPlay/
 
 ## Ideas para seguir
 
-- Añadir la biblioteca de la app Música (`MPMediaQuery`). Solo sirve para canciones sin DRM: lo de Apple Music no se puede reproducir con `AVPlayer`.
 - Listas de reproducción propias y modo aleatorio/repetir persistente.
 - Más fuentes: radios por internet (streams HTTP con `AVPlayer`), podcasts o un servidor propio como Jellyfin, Navidrome o Plex.

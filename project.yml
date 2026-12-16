@@ -32,6 +32,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.multiplay   # cámbialo por el tuyo
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         # DEVELOPMENT_TEAM: XXXXXXXXXX                    # tu Team ID de Apple Developer
     entitlements:
       path: MultiPlay/MultiPlay.entitlements
@@ -43,7 +45,9 @@ targets:
       path: MultiPlay/Info.plist
       properties:
         CFBundleDisplayName: MultiPlay
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # Reproducción en segundo plano
         UIBackgroundModes: [audio]

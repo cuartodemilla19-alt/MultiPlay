@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 import WebKit
 
@@ -38,15 +39,20 @@ final class YouTubeController: NSObject, ObservableObject {
     @Published private(set) var blockerEnabled: Bool
     @Published private(set) var aggressiveMode: Bool
     @Published private(set) var favorites: [YouTubeFavorite] = []
+    /// Anuncios eliminados o saltados en esta sesión.
+    @Published private(set) var adsBlocked = 0
 
     private var artworkURL: String?
     private var lastPublish = Date.distantPast
     private var pendingAutoplay = false
     private var observations: [NSKeyValueObservation] = []
+    private var lastPageBlocked = 0
+    private var wasPlayingBeforeBackground = false
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     private override init() {
         blockerEnabled = UserDefaults.standard.object(forKey: "ytBlocker") as? Bool ?? true
-        aggressiveMode = UserDefaults.standard.bool(forKey: "ytAggressive")
+        aggressiveMode = UserDefaults.standard.object(forKey: "ytAggressive2") as? Bool ?? true
 
         let ucc = WKUserContentController()
         let config = WKWebViewConfiguration()
@@ -74,6 +80,16 @@ final class YouTubeController: NSObject, ObservableObject {
         ]
         loadFavorites()
         installScripts()
+
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(appWillResignActive),
+                       name: UIApplication.willResignActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(appDidEnterBackground),
+                       name: UIApplication.didEnterBackgroundNotification, object: nil)
+        nc.addObserver(self, selector: #selector(appDidBecomeActive),
+                       name: UIApplication.didBecomeActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(routeChanged(_:)),
+                       name: AVAudioSession.routeChangeNotification, object: nil)
 
         // Compila el bloqueador antes de cargar la primera página.
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: AdBlockRules.identifier,
@@ -103,7 +119,7 @@ final class YouTubeController: NSObject, ObservableObject {
 
     func setAggressive(_ on: Bool) {
         aggressiveMode = on
-        UserDefaults.standard.set(on, forKey: "ytAggressive")
+        UserDefaults.standard.set(on, forKey: "ytAggressive2")
         installScripts()
         webView.reload()
     }
@@ -154,7 +170,10 @@ final class YouTubeController: NSObject, ObservableObject {
         js("var v=document.querySelector('video'); if(v){v.play();}")
     }
 
-    func pause() { js("var v=document.querySelector('video'); if(v){v.pause();}") }
+    func pause() {
+        wasPlayingBeforeBackground = false
+        js("window.__mpUserPause = Date.now(); var v=document.querySelector('video'); if(v){v.pause();}")
+    }
     func togglePlayPause() { isPlaying ? pause() : play() }
     func next() { js("window.__mpAction && window.__mpAction('nexttrack')") }
     func previous() { js("window.__mpAction && window.__mpAction('previoustrack')") }
@@ -205,6 +224,14 @@ final class YouTubeController: NSObject, ObservableObject {
         if playing && !isPlaying { AudioRouter.shared.activate(.youtube) }
         isPlaying = playing
 
+        // Contador de anuncios: el valor de la página se reinicia al cargar otra página.
+        let pageBlocked = body["blocked"] as? Int ?? 0
+        if pageBlocked < lastPageBlocked { lastPageBlocked = 0 }
+        if pageBlocked > lastPageBlocked {
+            adsBlocked += pageBlocked - lastPageBlocked
+            lastPageBlocked = pageBlocked
+        }
+
         if let art = body["artwork"] as? String, !art.isEmpty, art != artworkURL {
             artworkURL = art
             fetchArtwork(art)
@@ -230,6 +257,50 @@ final class YouTubeController: NSObject, ObservableObject {
                 self.publishNowPlaying()
             }
         }.resume()
+    }
+
+    // MARK: - Segundo plano / pantalla bloqueada
+
+    @objc private func appWillResignActive() {
+        wasPlayingBeforeBackground = isPlaying && AudioRouter.shared.active == .youtube
+        js("window.__mpBackground = true;")
+    }
+
+    @objc private func appDidBecomeActive() {
+        js("window.__mpBackground = false;")
+    }
+
+    /// iOS pausa los vídeos web al bloquear la pantalla: se reanudan varias veces
+    /// durante los primeros segundos, con tiempo extra de ejecución en segundo plano.
+    @objc private func appDidEnterBackground() {
+        guard wasPlayingBeforeBackground else { return }
+        endBackgroundTask()
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "YouTubeResume") { [weak self] in
+            self?.endBackgroundTask()
+        }
+        for delay in [0.3, 0.9, 1.8, 3.0, 4.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.wasPlayingBeforeBackground, AudioRouter.shared.active == .youtube else { return }
+                try? AVAudioSession.sharedInstance().setActive(true)
+                self.js(YouTubeScripts.resumeIfPaused)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.endBackgroundTask() }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    /// Si se desconectan los auriculares o el coche, se pausa (no debe seguir por el altavoz).
+    @objc private func routeChanged(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+        DispatchQueue.main.async {
+            if AudioRouter.shared.active == .youtube { self.pause() }
+        }
     }
 
     fileprivate func handleNavigationError(_ error: Error) {

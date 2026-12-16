@@ -27,8 +27,8 @@ struct SpotifyView: View {
                 } else {
                     Section("Ahora suena") {
                         HStack(spacing: 14) {
-                            ArtworkView(image: spotify.artwork, placeholder: "music.note")
-                                .frame(width: 72, height: 72)
+                            ArtworkView(image: spotify.artwork, placeholder: "music.note", cornerRadius: 12)
+                                .frame(width: 84, height: 84)
                             VStack(alignment: .leading) {
                                 Text(spotify.trackName.isEmpty ? "—" : spotify.trackName).font(.headline).lineLimit(2)
                                 Text(spotify.artistName).foregroundStyle(.secondary)
@@ -65,6 +65,9 @@ struct SpotifyView: View {
                 }
             }
             .refreshable { spotify.refreshRecommended() }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .tint(Theme.color(for: .spotify))
             .navigationTitle("Spotify")
         }
     }

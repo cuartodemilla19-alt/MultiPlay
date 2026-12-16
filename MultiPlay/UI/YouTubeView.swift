@@ -5,6 +5,11 @@ struct YouTubeView: View {
     @EnvironmentObject private var yt: YouTubeController
     @State private var showFavorites = false
 
+    private var shieldText: String {
+        guard yt.blockerActive else { return "Bloqueador inactivo" }
+        return yt.adsBlocked > 0 ? "\(yt.adsBlocked) anuncios bloqueados" : "Bloqueador activo"
+    }
+
     var body: some View {
         NavigationStack {
             WebViewHost(webView: yt.webView)
@@ -35,9 +40,11 @@ struct YouTubeView: View {
                         } label: { Image(systemName: "house") }
                     }
                     ToolbarItem(placement: .principal) {
-                        Label(yt.blockerActive ? "Anuncios bloqueados" : "Bloqueador inactivo",
-                              systemImage: yt.blockerActive ? "shield.lefthalf.filled" : "shield.slash")
+                        Label(shieldText, systemImage: yt.blockerActive ? "shield.lefthalf.filled" : "shield.slash")
                             .font(.caption.bold())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background((yt.blockerActive ? Color.green : Color.orange).opacity(0.18), in: Capsule())
                             .foregroundStyle(yt.blockerActive ? .green : .orange)
                     }
                     ToolbarItemGroup(placement: .navigationBarTrailing) {
@@ -47,8 +54,8 @@ struct YouTubeView: View {
                             Button { yt.reload() } label: { Label("Recargar", systemImage: "arrow.clockwise") }
                             Toggle("Bloquear anuncios", isOn: Binding(get: { yt.blockerEnabled },
                                                                       set: { yt.setBlocker($0) }))
-                            Toggle("Modo agresivo", isOn: Binding(get: { yt.aggressiveMode },
-                                                                  set: { yt.setAggressive($0) }))
+                            Toggle("Bloqueo fuerte", isOn: Binding(get: { yt.aggressiveMode },
+                                                                   set: { yt.setAggressive($0) }))
                                 .disabled(!yt.blockerEnabled)
                         } label: { Image(systemName: "ellipsis.circle") }
                     }
@@ -60,8 +67,8 @@ struct YouTubeView: View {
 
 struct WebViewHost: UIViewRepresentable {
     let webView: WKWebView
-    func makeUIView(context: Context) -> WKWebView { webView }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func makeUIView(context: Context) -> WebViewContainer { WebViewContainer(webView: webView) }
+    func updateUIView(_ uiView: WebViewContainer, context: Context) {}
 }
 
 private struct FavoritesSheet: View {

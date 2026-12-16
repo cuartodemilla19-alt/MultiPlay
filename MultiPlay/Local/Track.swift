@@ -40,6 +40,7 @@ struct Track: Identifiable, Hashable {
 
     var mediaItem: MPMediaItem? {
         guard case .library(let pid) = origin else { return nil }
+        if let item = LibraryStore.shared.itemsByID[pid] { return item }
         let query = MPMediaQuery.songs()
         query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: pid),
                                                           forProperty: MPMediaItemPropertyPersistentID))
