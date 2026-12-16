@@ -6,6 +6,8 @@ import SwiftUI
 struct YouTubeMusicView: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var user: UserLibrary
+    @ObservedObject private var yt = YouTubeController.shared
+    @AppStorage("youtubeTabExplore") private var explore = false
     @State private var query = ""
     @State private var results: [MediaItem] = []
     @State private var listTitle = ""
@@ -29,6 +31,7 @@ struct YouTubeMusicView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
+                if yt.needsSignIn { signInBanner }
                 searchField
                 genreChips
                 if query.isEmpty && !history.isEmpty { historyRow }
@@ -41,6 +44,37 @@ struct YouTubeMusicView: View {
         .task {
             if results.isEmpty, let first = Self.genres.first { pickGenre(first) }
         }
+    }
+
+    // MARK: - YouTube pide cuenta
+
+    private var signInBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("YouTube pide iniciar sesión", systemImage: "person.crop.circle.badge.exclamationmark")
+                .font(.headline)
+                .foregroundStyle(.white)
+            Text("Para confirmar que no eres un robot, YouTube no deja reproducir sin cuenta. Entra una vez con tu cuenta de Google y queda guardado.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondaryText)
+            Button {
+                explore = true
+                yt.openSignIn()
+            } label: {
+                Text("Iniciar sesión")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.black.opacity(0.85))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Theme.gradient))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("youtubeSignIn")
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.accent.opacity(0.5), lineWidth: 0.8))
+        .padding(.horizontal, 16)
     }
 
     // MARK: - Buscador

@@ -396,10 +396,17 @@ enum YouTubeScripts {
         return '';
       }
 
+      // "Inicia sesión para confirmar que no eres un bot": YouTube no deja reproducir sin cuenta.
+      var botRe = /not a bot|no eres un (ro)?bot|confirm you.re not|confirmar que no eres/i;
       function playerError() {
-        var e = document.querySelector('.ytp-error-content-wrap-reason, .ytp-error-content-wrap, ytm-player-error-message-renderer');
-        if (!e || e.offsetParent === null) return '';
-        return (e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+        var e = document.querySelector('.ytp-error-content-wrap-reason, .ytp-error-content-wrap, .ytp-error, ytm-player-error-message-renderer, .player-error-message');
+        var text = e ? (e.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 180) : '';
+        if (text && (e.getClientRects().length > 0 || botRe.test(text))) return text;
+        // A veces el aviso no está en el reproductor sino en la página.
+        var body = document.body ? (document.body.innerText || '').slice(0, 4000) : '';
+        var m = body.match(/[^.\n]*(not a bot|no eres un (ro)?bot)[^.\n]*/i);
+        if (m) return m[0].replace(/\s+/g, ' ').trim().slice(0, 180);
+        return '';
       }
 
       // Reproductor precargado: si arranca solo, se pausa y se silencia.
@@ -536,6 +543,8 @@ enum YouTubeScripts {
           currentTime: v ? (v.currentTime || 0) : 0,
           duration: v && isFinite(v.duration) ? v.duration : 0,
           paused: v ? v.paused : true,
+          // "Sin pausa" pero sin datos y en 0:00: no suena de verdad (p. ej. aviso de YouTube).
+          stalled: v ? (!v.paused && v.readyState < 3 && !(v.currentTime > 0.05)) : false,
           ended: v ? !!v.ended : false,
           muted: v ? !!v.muted : false,
           vid: playerVideoId(),
@@ -547,7 +556,7 @@ enum YouTubeScripts {
           eqSilent: silent,
           blocked: (s.pruned || 0) + (s.skipped || 0)
         };
-        var key = [m.title, m.artist, m.artwork, Math.round(m.duration), m.paused, m.ended, m.muted, m.vid,
+        var key = [m.title, m.artist, m.artwork, Math.round(m.duration), m.paused, m.stalled, m.ended, m.muted, m.vid,
                    m.error, m.ad, m.hold, m.gestureAt, m.eqSilent, m.blocked].join('|');
         var now = Date.now();
         if (force !== true && key === lastKey && m.paused && !m.ad && now - lastPost < 5000) return;

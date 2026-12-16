@@ -45,6 +45,8 @@ final class YouTubeController: NSObject, ObservableObject {
     @Published private(set) var canGoBack = false
     @Published private(set) var isLoading = false
     @Published private(set) var loadError: String?
+    /// YouTube pide iniciar sesión ("confirma que no eres un bot"): sin cuenta no deja reproducir.
+    @Published private(set) var needsSignIn = false
     @Published private(set) var blockerActive = false
     @Published private(set) var blockerEnabled: Bool
     @Published private(set) var aggressiveMode: Bool
@@ -593,13 +595,36 @@ final class YouTubeController: NSObject, ObservableObject {
         }
     }
 
+    static let signInURL = "https://accounts.google.com/ServiceLogin?service=youtube&hl=es&continue=https%3A%2F%2Fm.youtube.com%2F"
+
+    static func isBotCheck(_ pageError: String) -> Bool {
+        let lower = pageError.lowercased()
+        return lower.contains("bot") || lower.contains("inicia sesión") || lower.contains("sign in")
+    }
+
+    /// Error que muestra la página: aviso claro y, si YouTube pide cuenta, el botón para iniciar sesión.
+    private func reportPageError(_ pageError: String, item: MediaItem) {
+        if Self.isBotCheck(pageError) {
+            needsSignIn = true
+            js(Self.pauseScript)   // la página quedaría "sonando" en 0:00
+        }
+        Player.shared.backendFailed(.youtube, id: item.id, message: Self.friendlyError(pageError))
+    }
+
+    /// Abre el inicio de sesión de YouTube (lo hace el usuario en la página de Google; queda guardado).
+    func openSignIn() {
+        DiagLog.shared.add("Se abre el inicio de sesión de YouTube")
+        load(urlString: Self.signInURL)
+    }
+
     /// Mensaje claro para los errores que muestra la página de YouTube.
     static func friendlyError(_ pageError: String) -> String {
         DiagLog.shared.add("Error de la página de YouTube: \(pageError)")
         let lower = pageError.lowercased()
-        if lower.contains("bot") || lower.contains("inicia sesión") || lower.contains("sign in") {
-            return "YouTube pide confirmar que no eres un robot. Abre la pestaña YouTube → Explorar, "
-                + "inicia sesión con tu cuenta y vuelve a intentarlo."
+        if isBotCheck(pageError) {
+            return "YouTube pide iniciar sesión para confirmar que no eres un robot. "
+                + "Toca «Iniciar sesión» en la pestaña YouTube (o ve a YouTube → Explorar) y entra con tu cuenta de Google: "
+                + "solo hace falta una vez."
         }
         if lower.contains("unavailable") || lower.contains("no está disponible") || lower.contains("no disponible") {
             return "Ese vídeo no está disponible. Prueba con otra versión de la canción."
@@ -719,7 +744,8 @@ final class YouTubeController: NSObject, ObservableObject {
             handleRemote(action, body: body)
             return
         }
-        let playing = !(body["paused"] as? Bool ?? true)
+        // "Sin pausa" pero clavado en 0:00 sin datos no cuenta como sonando (aviso de YouTube, etc.).
+        let playing = !(body["paused"] as? Bool ?? true) && !(body["stalled"] as? Bool ?? false)
         let vid = body["vid"] as? String ?? ""
         let ended = body["ended"] as? Bool ?? false
         let pageError = (body["error"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -773,10 +799,11 @@ final class YouTubeController: NSObject, ObservableObject {
                     Player.shared.backendFinished(.youtube, id: item.id)
                     return
                 }
+                if playing && !ad && needsSignIn { needsSignIn = false }
                 if !pageError.isEmpty && !errorReported {
                     errorReported = true
                     awaitingStart = false
-                    Player.shared.backendFailed(.youtube, id: item.id, message: Self.friendlyError(pageError))
+                    reportPageError(pageError, item: item)
                 }
             } else if playing && !vid.isEmpty && !awaitingStart {
                 let touchedAt = (body["gestureAt"] as? Double ?? 0) / 1000
@@ -805,7 +832,7 @@ final class YouTubeController: NSObject, ObservableObject {
                       Date().timeIntervalSince(requestedAt) > 3 {
                 errorReported = true
                 awaitingStart = false
-                Player.shared.backendFailed(.youtube, id: item.id, message: Self.friendlyError(pageError))
+                reportPageError(pageError, item: item)
             }
             return
         }

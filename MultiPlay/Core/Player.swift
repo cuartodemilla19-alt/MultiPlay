@@ -589,6 +589,8 @@ final class Player: ObservableObject {
         isError = true
         failures += 1
         publishNowPlaying()
+        // YouTube pide iniciar sesión: fallarían todas, no se pasa a la siguiente.
+        if backend == .youtube && YouTubeController.shared.needsSignIn { return }
         // Canción no disponible: pasa a la siguiente (sin bucles si fallan todas).
         guard failures < 4, index + 1 < queue.count else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
