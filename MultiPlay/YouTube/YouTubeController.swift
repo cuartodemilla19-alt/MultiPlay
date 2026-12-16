@@ -230,9 +230,10 @@ final class YouTubeController: NSObject, ObservableObject {
         // Lo que se cargue a partir de ahora en la página ya no nace "en espera" (la precarga de Buscar
         // lo dejaba así y, si la página se recargaba, la canción volvía pausada y en silencio).
         if autoplay && scriptsHold { installScripts(hold: false) }
-        if autoplay && isInBackground {
-            DiagLog.shared.add("Cargando «\(item.title)» con la pantalla bloqueada")
-            keepAwake(for: 25)
+        if autoplay {
+            DiagLog.shared.add("Cargando «\(item.title)»" + (isInBackground ? " con la pantalla bloqueada" : "")
+                               + " · página: \(webView.url?.path ?? "ninguna")")
+            if isInBackground { keepAwake(for: 25) }
         }
         lastWantTime = 0
         lastWantDuration = 0
@@ -254,9 +255,9 @@ final class YouTubeController: NSObject, ObservableObject {
             """
             self.webView.evaluateJavaScript(script) { [weak self] result, _ in
                 guard let self, self.nativeID == id else { return }
-                if self.isInBackground {
-                    DiagLog.shared.add("Cambio de canción en la misma página: \((result as? String) ?? "sin respuesta")")
-                }
+                DiagLog.shared.add((result as? String) == "ok"
+                                   ? "Cambio de canción en la misma página"
+                                   : "Se abre la página del vídeo")
                 guard (result as? String) != "ok" else { return }
                 // La página de ese vídeo aún está cargando: se arrancará al terminar.
                 if self.webView.isLoading, self.webView.url?.absoluteString.contains("v=\(id)") == true {
@@ -550,6 +551,7 @@ final class YouTubeController: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
             guard let self, self.loadGeneration == gen, self.nativeID == id, self.awaitingStart,
                   self.pageVideoID == id else { return }
+            DiagLog.shared.add("A los 4 s aún no suena: se insiste · \(self.debugSummary)")
             self.js(Self.releaseHold + Self.playScript)
         }
         // Con la pantalla bloqueada no se espera tanto: si la página no cambió de canción, se carga entera.
@@ -562,6 +564,7 @@ final class YouTubeController: NSObject, ObservableObject {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             guard let self, self.loadGeneration == gen, self.nativeID == id, self.awaitingStart else { return }
+            DiagLog.shared.add("A los 10 s aún no suena · \(self.debugSummary)")
             if self.pageVideoID == id {
                 self.js(Self.releaseHold + Self.playScript)
             } else {
@@ -573,9 +576,25 @@ final class YouTubeController: NSObject, ObservableObject {
                   let item = self.nativeItem else { return }
             self.awaitingStart = false
             self.errorReported = true
+            DiagLog.shared.add("A los 24 s no sonó: se avisa del error · \(self.debugSummary)")
             Player.shared.backendFailed(.youtube, id: item.id,
-                                        message: "YouTube no empezó a reproducir. Comprueba la conexión o prueba otra canción.")
+                                        message: "YouTube no empezó a reproducir. Comprueba la conexión o prueba otra canción. "
+                                            + "Si se repite, abre Ajustes → Registro de diagnóstico y cópialo.")
         }
+    }
+
+    /// Mensaje claro para los errores que muestra la página de YouTube.
+    static func friendlyError(_ pageError: String) -> String {
+        DiagLog.shared.add("Error de la página de YouTube: \(pageError)")
+        let lower = pageError.lowercased()
+        if lower.contains("bot") || lower.contains("inicia sesión") || lower.contains("sign in") {
+            return "YouTube pide confirmar que no eres un robot. Abre la pestaña YouTube → Explorar, "
+                + "inicia sesión con tu cuenta y vuelve a intentarlo."
+        }
+        if lower.contains("unavailable") || lower.contains("no está disponible") || lower.contains("no disponible") {
+            return "Ese vídeo no está disponible. Prueba con otra versión de la canción."
+        }
+        return "YouTube: \(pageError)"
     }
 
     // MARK: - Navegador
@@ -724,6 +743,10 @@ final class YouTubeController: NSObject, ObservableObject {
                 if !ad { lastWantTime = t; lastWantDuration = d }
                 Player.shared.backendTime(.youtube, id: item.id, elapsed: t, duration: ad ? 0 : d)
                 if playing && !ad {
+                    if awaitingStart {
+                        DiagLog.shared.add(String(format: "Suena «%@» (tardó %.1f s)", item.title,
+                                                  Date().timeIntervalSince(requestedAt)))
+                    }
                     awaitingStart = false
                     applyPerVideoSettings(want)
                     applyNowPlayingMetadata(item)
@@ -743,7 +766,7 @@ final class YouTubeController: NSObject, ObservableObject {
                 if !pageError.isEmpty && !errorReported {
                     errorReported = true
                     awaitingStart = false
-                    Player.shared.backendFailed(.youtube, id: item.id, message: "YouTube: \(pageError)")
+                    Player.shared.backendFailed(.youtube, id: item.id, message: Self.friendlyError(pageError))
                 }
             } else if playing && !vid.isEmpty && !awaitingStart {
                 let touchedAt = (body["gestureAt"] as? Double ?? 0) / 1000
@@ -772,7 +795,7 @@ final class YouTubeController: NSObject, ObservableObject {
                       Date().timeIntervalSince(requestedAt) > 3 {
                 errorReported = true
                 awaitingStart = false
-                Player.shared.backendFailed(.youtube, id: item.id, message: "YouTube: \(pageError)")
+                Player.shared.backendFailed(.youtube, id: item.id, message: Self.friendlyError(pageError))
             }
             return
         }
@@ -1032,6 +1055,7 @@ final class YouTubeController: NSObject, ObservableObject {
         // Cancelaciones normales, enlaces a la app de YouTube / App Store, etc.
         if ns.domain == NSURLErrorDomain && [NSURLErrorCancelled, NSURLErrorUnsupportedURL].contains(ns.code) { return }
         if ns.domain == "WebKitErrorDomain" && [101, 102, 204].contains(ns.code) { return }
+        DiagLog.shared.add("No cargó la página de YouTube: \(ns.localizedDescription) (\(ns.domain) \(ns.code))")
         loadError = ns.localizedDescription
         if nativeID != nil && awaitingStart, let item = nativeItem {
             awaitingStart = false

@@ -426,9 +426,10 @@ enum YouTubeScripts {
           'width:100vw!important;height:100vh!important;max-height:none!important;top:0!important;left:0!important}' +
           'html.mp-video video{width:100vw!important;height:100vh!important;left:0!important;top:0!important;object-fit:contain!important}' +
           'html.mp-video ytm-mobile-topbar-renderer,html.mp-video ytm-pivot-bar-renderer,html.mp-video header{display:none!important}' +
-          // Modo Canción (como YouTube Music): la carátula en lugar del vídeo; el audio sigue igual.
-          'html.mp-audio:not(.mp-video) #movie_player video,html.mp-audio:not(.mp-video) .html5-video-container{opacity:0!important}' +
-          'html.mp-audio:not(.mp-video) #movie_player{background:#05060a var(--mp-art,none) center/cover no-repeat!important}' +
+          // Modo Canción (como YouTube Music): la carátula TAPA el vídeo. El vídeo no se oculta ni se
+          // vuelve transparente: iOS puede no dejar sonar un vídeo que considera invisible.
+          'html.mp-audio:not(.mp-video) #movie_player::before{content:"";position:absolute;left:0;top:0;right:0;bottom:0;' +
+          'background:#05060a var(--mp-art,none) center/cover no-repeat;z-index:59;pointer-events:none}' +
           'html.mp-audio:not(.mp-video) #movie_player::after{content:"\\266A  Solo audio";position:absolute;left:10px;bottom:10px;' +
           'padding:4px 10px;border-radius:12px;background:rgba(0,0,0,.6);color:#7ef3ff;font:600 12px -apple-system,sans-serif;' +
           'pointer-events:none;z-index:60}';

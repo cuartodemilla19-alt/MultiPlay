@@ -230,7 +230,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     // MARK: - Utilidades
 
     /// Filas de canciones: al tocar una se reproduce la lista desde ahí.
-    private func rows(_ items: [MediaItem], from source: String) -> [CPListItem] {
+    func rows(_ items: [MediaItem], from source: String) -> [CPListItem] {
         let current = AudioRouter.shared.active == .player ? Player.shared.current?.id : nil
         let limited = Array(items.prefix(min(CPListTemplate.maximumItemCount, 40)))
         return limited.enumerated().map { i, media -> CPListItem in

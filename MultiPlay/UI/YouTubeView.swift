@@ -12,9 +12,74 @@ struct YouTubeView: View {
         return yt.adsBlocked > 0 ? "\(yt.adsBlocked) anuncios bloqueados" : "Bloqueador activo"
     }
 
+    /// Música (reproductor: buscar y tocar) o Explorar (la web completa de YouTube).
+    @AppStorage("youtubeTabExplore") private var explore = false
+    @Namespace private var sectionNS
+
     var body: some View {
         NavigationStack {
-            WebViewHost(webView: yt.webView)
+            VStack(spacing: 0) {
+                sectionPicker
+                if explore {
+                    webContent
+                } else {
+                    YouTubeMusicView()
+                        .frame(maxWidth: 820)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .auroraBackground()
+            .withMiniPlayer()
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { toolbarContent }
+            .sheet(isPresented: $showFavorites) { FavoritesSheet().appEnvironment() }
+            .onAppear { if explore { openWeb() } }
+            .onChange(of: explore) { if $0 { openWeb() } }
+        }
+    }
+
+    private func openWeb() {
+        yt.releaseHoldForUser()
+        yt.loadHomeIfNeeded()
+    }
+
+    private var sectionPicker: some View {
+        HStack(spacing: 22) {
+            sectionButton("Música", symbol: "music.note.list", selected: !explore) { explore = false }
+            sectionButton("Explorar", symbol: "safari", selected: explore) { explore = true }
+            Spacer()
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: explore)
+    }
+
+    private func sectionButton(_ title: String, symbol: String, selected: Bool,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Label(title, systemImage: symbol)
+                    .font(.system(size: 15, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.white : Theme.secondaryText)
+                ZStack {
+                    Capsule().fill(Color.clear).frame(height: 2.5)
+                    if selected {
+                        Capsule().fill(Theme.accentGradient).frame(height: 2.5)
+                            .shadow(color: Theme.accent.opacity(0.6), radius: 4)
+                            .matchedGeometryEffect(id: "section", in: sectionNS)
+                    }
+                }
+            }
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(title == "Música" ? "youtubeSectionMusic" : "youtubeSectionExplore")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var webContent: some View {
+        WebViewHost(webView: yt.webView)
                 .overlay {
                     if let error = yt.loadError {
                         VStack(spacing: 12) {
@@ -30,18 +95,21 @@ struct YouTubeView: View {
                         ProgressView().tint(.white)
                     }
                 }
-                .background(Color.black.ignoresSafeArea())
-                .withMiniPlayer()
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
+                .background(Color.black)
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
                     ToolbarItemGroup(placement: .navigationBarLeading) {
-                        Button { yt.goBack() } label: { Image(systemName: "chevron.backward") }
-                            .disabled(!yt.canGoBack)
-                        Menu {
-                            ForEach(YouTubeController.Home.allCases) { home in
-                                Button(home.label) { yt.load(home) }
-                            }
-                        } label: { Image(systemName: "house") }
+                        if explore {
+                            Button { yt.goBack() } label: { Image(systemName: "chevron.backward") }
+                                .disabled(!yt.canGoBack)
+                            Menu {
+                                ForEach(YouTubeController.Home.allCases) { home in
+                                    Button(home.label) { yt.load(home) }
+                                }
+                            } label: { Image(systemName: "house") }
+                        }
                     }
                     // Canción | Vídeo, como en YouTube Music (la misma opción que en el reproductor).
                     ToolbarItem(placement: .principal) {
@@ -75,13 +143,6 @@ struct YouTubeView: View {
                                 .disabled(!yt.blockerEnabled)
                         } label: { Image(systemName: "ellipsis.circle") }
                     }
-                }
-                .sheet(isPresented: $showFavorites) { FavoritesSheet().appEnvironment() }
-                .onAppear {
-                    yt.releaseHoldForUser()
-                    yt.loadHomeIfNeeded()
-                }
-        }
     }
 }
 

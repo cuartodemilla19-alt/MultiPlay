@@ -448,7 +448,7 @@ struct SettingsView: View {
                     NavigationLink {
                         DiagLogView()
                     } label: {
-                        Label("Registro de la pantalla bloqueada", systemImage: "list.bullet.rectangle")
+                        Label("Registro de diagnóstico", systemImage: "list.bullet.rectangle")
                     }
                 } header: {
                     Text("Pantalla bloqueada")
@@ -498,8 +498,7 @@ struct SettingsView: View {
                     HStack {
                         Text("Versión")
                         Spacer()
-                        Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
-                            .foregroundStyle(Theme.secondaryText)
+                        VersionBadge()
                     }
                     Text("Letras: LRCLIB · Radios: radio-browser.info · Música: tu iPhone, YouTube y SoundCloud.")
                         .font(.footnote)

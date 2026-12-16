@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.5"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "2.6"
+    CURRENT_PROJECT_VERSION: "8"
 
 schemes:
   MultiPlay:
@@ -62,7 +62,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.multiplay   # cámbialo por el tuyo
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"   # iPhone y iPad
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -83,6 +83,8 @@ targets:
           UIColorName: LaunchBackground
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # iPad: todas las orientaciones (también en pantalla dividida)
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Reproducción en segundo plano
         UIBackgroundModes: [audio]
         # Permite copiar música desde el Finder/iTunes y verla en la app Archivos

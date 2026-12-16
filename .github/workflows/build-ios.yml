@@ -43,13 +43,58 @@ jobs:
             2>&1 | tee test.log | grep -E "Test Case|error:|Executed|TEST (SUCCEEDED|FAILED)" || true
           grep -q "TEST SUCCEEDED" test.log
 
+      # La app real, recorrida como el usuario, en iPhone; y todo (pruebas + recorrido) en iPad.
+      - name: Recorrido de la app en iPhone y pruebas en iPad
+        run: |
+          set -o pipefail
+          IPAD_ID=$(xcrun simctl list devices available | grep -E '^\s+iPad' | head -1 | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}')
+          echo "iPad: $IPAD_ID"
+          xcodebuild test \
+            -project MultiPlay.xcodeproj -scheme MultiPlay \
+            -destination "id=$SIM_ID" -derivedDataPath build-tests \
+            -only-testing:MultiPlayUITests/SmokeUITests \
+            -resultBundlePath smoke-iphone.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee ui.log | grep -E "Test Case|error:|Executed|TEST (SUCCEEDED|FAILED)" || true
+          grep -q "TEST SUCCEEDED" ui.log
+          xcodebuild test \
+            -project MultiPlay.xcodeproj -scheme MultiPlay \
+            -destination "id=$IPAD_ID" -derivedDataPath build-tests \
+            -only-testing:MultiPlayTests -skip-testing:MultiPlayTests/SearchPlaybackLiveTests \
+            -only-testing:MultiPlayUITests/SmokeUITests \
+            -resultBundlePath smoke-ipad.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee ipad.log | grep -E "Test Case|error:|Executed|TEST (SUCCEEDED|FAILED)" || true
+          grep -q "TEST SUCCEEDED" ipad.log
+
       # Si las pruebas fallan sin decir por qué (la app se cierra al arrancar, etc.), aquí se ve.
       - name: Registro de las pruebas (solo si fallan)
         if: failure()
         run: |
-          grep -nE "error|Error|failed|crash|Crash|Fatal|exited|Testing failed|encountered" test.log | head -80 || true
-          echo "----- final del registro -----"
-          tail -80 test.log || true
+          for f in test.log ui.log ipad.log; do
+            [ -f "$f" ] || continue
+            echo "===== $f ====="
+            grep -nE "error|Error|failed|crash|Crash|Fatal|exited|Testing failed|encountered" "$f" | head -60 || true
+            echo "----- final de $f -----"
+            tail -40 "$f" || true
+          done
+
+      # Capturas del recorrido (iPhone y iPad), para ver la interfaz.
+      - name: Capturas del recorrido
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p capturas
+          for r in smoke-iphone smoke-ipad; do
+            [ -d "$r.xcresult" ] && xcrun xcresulttool export attachments --path "$r.xcresult" --output-path "capturas/$r" || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with:
+          name: capturas
+          path: capturas
+          if-no-files-found: ignore
 
       # Solo al lanzarlo a mano con "diagnostico": no bloquea la creación del IPA.
       - name: "Diagnóstico: audio del Mac"

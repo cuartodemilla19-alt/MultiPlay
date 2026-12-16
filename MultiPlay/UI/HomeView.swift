@@ -78,6 +78,8 @@ struct HomeView: View {
             ScreenTitle(eyebrow: Date().formatted(.dateTime.weekday(.wide).day().month(.wide)),
                         title: Theme.greeting())
             Spacer()
+            VersionBadge()
+                .padding(.bottom, 11)
             NavigationLink(value: LibraryRoute.stats) { roundIcon("chart.xyaxis.line") }
             Button { showSettings = true } label: { roundIcon("slider.horizontal.3") }
         }

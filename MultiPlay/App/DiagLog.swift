@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Registro corto de lo que pasa con la pantalla bloqueada (órdenes, respuestas de la página…).
+/// Registro corto de diagnóstico: carga de canciones de YouTube, pantalla bloqueada, errores…
 /// Solo vive en la memoria de este iPhone; el usuario puede copiarlo desde Ajustes.
 final class DiagLog: ObservableObject {
     static let shared = DiagLog()
@@ -34,14 +34,14 @@ final class DiagLog: ObservableObject {
     }
 }
 
-/// Ajustes → Registro de la pantalla bloqueada.
+/// Ajustes → Registro de diagnóstico.
 struct DiagLogView: View {
     @ObservedObject private var log = DiagLog.shared
 
     var body: some View {
         List {
             Section {
-                Text("1. Pon una canción de YouTube y bloquea el iPhone.\n2. Prueba Siguiente, Anterior y la barra.\n3. Desbloquea, vuelve aquí y pulsa Copiar para enviarlo.")
+                Text("Si algo falla (una canción que no carga, un botón de la pantalla bloqueada…), repítelo, vuelve aquí y pulsa Copiar para enviarlo.")
                     .font(.footnote)
                     .foregroundStyle(Theme.secondaryText)
             }

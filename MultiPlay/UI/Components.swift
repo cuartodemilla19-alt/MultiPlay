@@ -643,3 +643,30 @@ struct RoutePickerButton: UIViewRepresentable {
     }
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
+
+// MARK: - Distintivo de versión
+
+/// Sello pequeño "✦ 2.6": indica de un vistazo que está instalada la versión mejorada.
+struct VersionBadge: View {
+    static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "sparkle")
+                .font(.system(size: 9, weight: .bold))
+            Text(Self.version)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+        }
+        .foregroundStyle(Theme.accentGradient)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(Theme.accent.opacity(0.08), in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.accentGradient, lineWidth: 0.8))
+        .shadow(color: Theme.accent.opacity(0.35), radius: 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Versión mejorada \(Self.version)")
+        .accessibilityIdentifier("versionBadge")
+    }
+}
