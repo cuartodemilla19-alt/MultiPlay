@@ -1,0 +1,65 @@
+name: MultiPlay
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+schemes:
+  MultiPlay:
+    build:
+      targets:
+        MultiPlay: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+
+targets:
+  MultiPlay:
+    type: application
+    platform: iOS
+    sources:
+      - path: MultiPlay
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.multiplay   # cámbialo por el tuyo
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        # DEVELOPMENT_TEAM: XXXXXXXXXX                    # tu Team ID de Apple Developer
+    entitlements:
+      path: MultiPlay/MultiPlay.entitlements
+      properties:
+        # Requiere aprobación de Apple para instalar en un iPhone real.
+        # En el simulador de CarPlay funciona sin aprobación.
+        com.apple.developer.carplay-audio: true
+    info:
+      path: MultiPlay/Info.plist
+      properties:
+        CFBundleDisplayName: MultiPlay
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Reproducción en segundo plano
+        UIBackgroundModes: [audio]
+        # Permite copiar música desde el Finder/iTunes y verla en la app Archivos
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # Spotify
+        LSApplicationQueriesSchemes: [spotify]
+        CFBundleURLTypes:
+          - CFBundleURLName: com.example.multiplay
+            CFBundleURLSchemes: [multiplay]
+        # Escena de CarPlay (la escena del iPhone la gestiona SwiftUI)
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneClassName: CPTemplateApplicationScene
+                UISceneConfigurationName: CarPlay
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
