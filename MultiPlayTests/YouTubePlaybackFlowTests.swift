@@ -86,7 +86,7 @@ final class YouTubePlaybackFlowTests: XCTestCase {
         XCTAssertEqual(page()["paused"] as? Bool, true, "Pausa: la página debe parar")
         XCTAssertFalse(player.isPlaying, "Pausa: la app debe mostrar pausa")
 
-        player.play()
+        player.resume()
         assertPlaying("al reanudar")
 
         player.next()
