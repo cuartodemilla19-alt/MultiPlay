@@ -1,6 +1,8 @@
 # Comprobación rápida: ¿GitHub asigna máquinas a este repositorio?
 name: Comprobar máquinas
-on: workflow_dispatch
+on:
+  push:
+    paths: [".github/workflows/runner-check.yml"]
 jobs:
   linux:
     runs-on: ubuntu-latest
