@@ -1,37 +1,70 @@
 import SwiftUI
 
-enum AppTab { case music, youtube }
+enum AppTab: String { case music, youtube }
 
 struct RootView: View {
-    @State private var tab: AppTab = .music
+    @AppStorage("tab") private var tab: AppTab = .youtube
     @State private var showPlayer = false
+    @ObservedObject private var activity = Activity.shared
+    @ObservedObject private var youtube = YouTubePlayer.shared
 
     var body: some View {
         ZStack {
+            // El reproductor de YouTube vive aquí, tapado por la app.
+            YouTubePlayerHost()
+                .frame(width: 200, height: 113)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             Theme.background.ignoresSafeArea()
-            // Las dos pestañas siguen vivas: YouTube no se recarga ni se corta al cambiar.
+            // Las dos pestañas siguen vivas: no se pierde la búsqueda ni la lista al cambiar.
             MusicView(showPlayer: $showPlayer)
                 .opacity(tab == .music ? 1 : 0)
                 .allowsHitTesting(tab == .music)
                 .accessibilityHidden(tab != .music)
-            YouTubeView()
+            YouTubeView(showPlayer: $showPlayer)
                 .opacity(tab == .youtube ? 1 : 0)
                 .allowsHitTesting(tab == .youtube)
                 .accessibilityHidden(tab != .youtube)
         }
+        .overlay(alignment: .top) { notice }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
-                MiniPlayer(tab: $tab, showPlayer: $showPlayer)
+                MiniPlayer(showPlayer: $showPlayer)
                 TabBar(tab: $tab)
             }
             .background(.ultraThinMaterial)
             .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 0.5) }
         }
         .sheet(isPresented: $showPlayer) {
-            NowPlayingSheet()
-                .presentationDragIndicator(.visible)
+            Group {
+                if activity.source == .youtube {
+                    NowPlayingSheet(player: YouTubePlayer.shared)
+                } else {
+                    NowPlayingSheet(player: LocalPlayer.shared)
+                }
+            }
+            .presentationDragIndicator(.visible)
         }
         .tint(Theme.cyan)
+    }
+
+    /// Avisos breves («Añadida a la cola», «No disponible…»).
+    private var notice: some View {
+        ZStack {
+            if let text = youtube.notice {
+                Text(text)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.horizontal, 24)
+                    .padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: youtube.notice)
     }
 }
 
@@ -40,8 +73,8 @@ struct TabBar: View {
 
     var body: some View {
         HStack {
-            item(.music, title: "Música", icon: "music.note")
             item(.youtube, title: "YouTube", icon: "play.rectangle.fill")
+            item(.music, title: "Tu música", icon: "music.note")
         }
         .padding(.top, 6)
         .padding(.bottom, 2)
@@ -69,37 +102,48 @@ struct TabBar: View {
 
 /// Lo que está sonando, siempre a mano encima de las pestañas.
 struct MiniPlayer: View {
-    @Binding var tab: AppTab
     @Binding var showPlayer: Bool
     @ObservedObject private var activity = Activity.shared
     @ObservedObject private var local = LocalPlayer.shared
-    @ObservedObject private var youtube = YouTubeBrowser.shared
+    @ObservedObject private var youtube = YouTubePlayer.shared
 
     var body: some View {
         Group {
-            if activity.source == .local, let song = local.current {
-                localBar(song)
-            } else if activity.source == .youtube, tab == .music, !youtube.title.isEmpty {
-                youtubeBar
+            if activity.source == .youtube, youtube.hasTrack {
+                MiniBar(player: youtube, showPlayer: $showPlayer)
+            } else if activity.source == .local, local.hasTrack {
+                MiniBar(player: local, showPlayer: $showPlayer)
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: activity.source)
     }
+}
 
-    private func localBar(_ song: Song) -> some View {
+struct MiniBar<P: PlayerControls>: View {
+    @ObservedObject var player: P
+    @Binding var showPlayer: Bool
+
+    var body: some View {
         HStack(spacing: 12) {
-            Artwork(song: song, size: 42, radius: 8)
+            CoverArt(source: player.nowArtwork, size: 42, radius: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(song.artist).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                Text(player.nowTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(player.nowArtist.isEmpty ? player.sourceLabel : player.nowArtist)
+                    .font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            Button { Theme.tap(); local.toggle() } label: {
-                Image(systemName: local.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 22)).frame(width: 40, height: 40)
+            Button { Theme.tap(); player.toggle() } label: {
+                ZStack {
+                    if player.isBuffering && !player.isPlaying {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 22))
+                    }
+                }
+                .frame(width: 40, height: 40)
             }
-            .accessibilityLabel(local.isPlaying ? "Pausa" : "Reproducir")
-            Button { Theme.tap(); local.next() } label: {
+            .accessibilityLabel(player.isPlaying ? "Pausa" : "Reproducir")
+            Button { Theme.tap(); player.next() } label: {
                 Image(systemName: "forward.fill").font(.system(size: 18)).frame(width: 36, height: 40)
             }
             .accessibilityLabel("Siguiente")
@@ -107,35 +151,9 @@ struct MiniPlayer: View {
         .buttonStyle(Pressable())
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .overlay(alignment: .bottom) { progress(local.duration > 0 ? local.elapsed / local.duration : 0) }
+        .overlay(alignment: .bottom) { progress(player.duration > 0 ? player.elapsed / player.duration : 0) }
         .contentShape(Rectangle())
         .onTapGesture { showPlayer = true }
-        .transition(.move(edge: .bottom).combined(with: .opacity))
-    }
-
-    private var youtubeBar: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surfaceStrong)
-                Image(systemName: "play.rectangle.fill").foregroundStyle(Theme.accent)
-            }
-            .frame(width: 42, height: 42)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(youtube.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text("YouTube · sin anuncios").font(.caption).foregroundStyle(Theme.secondary)
-            }
-            Spacer(minLength: 8)
-            Button { Theme.tap(); youtube.toggle() } label: {
-                Image(systemName: youtube.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 22)).frame(width: 40, height: 40)
-            }
-            .accessibilityLabel(youtube.isPlaying ? "Pausa" : "Reproducir")
-        }
-        .buttonStyle(Pressable())
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { tab = .youtube } }
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 

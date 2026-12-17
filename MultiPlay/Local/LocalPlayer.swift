@@ -106,7 +106,7 @@ final class LocalPlayer: NSObject, ObservableObject {
     func play() {
         guard current != nil else { return }
         if player.currentItem == nil { load(autoplay: false) }
-        YouTubeBrowser.shared.pauseForOtherAudio()
+        YouTubePlayer.shared.pauseForOtherAudio()
         Activity.shared.source = .local
         Log.timed("pantalla bloqueada") { takeNowPlaying() }
         Log.timed("play") { player.play() }
@@ -135,6 +135,13 @@ final class LocalPlayer: NSObject, ObservableObject {
             index -= 1
             load(autoplay: true)
         }
+    }
+
+    /// Salta a una canción de la cola.
+    func jump(to position: Int) {
+        guard queue.indices.contains(position) else { return }
+        index = position
+        load(autoplay: true)
     }
 
     func seek(to seconds: Double) {

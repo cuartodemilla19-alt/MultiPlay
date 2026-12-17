@@ -1,76 +1,323 @@
 import SwiftUI
 import WebKit
 
-/// La pestaña YouTube: la web de YouTube con anuncios bloqueados y una barra mínima arriba.
+/// Música de YouTube sin anuncios, como en Spotify: buscas, tocas y suena. Después siguen
+/// canciones parecidas. Todo con la interfaz de la app; el reproductor de YouTube va por debajo.
 struct YouTubeView: View {
-    @ObservedObject private var youtube = YouTubeBrowser.shared
+    @Binding var showPlayer: Bool
+    @ObservedObject private var player = YouTubePlayer.shared
+    @ObservedObject private var library = YouTubeLibrary.shared
     @State private var query = ""
+    @State private var results: [YouTubeSong] = []
+    @State private var resultsFor = ""
+    @State private var searching = false
+    @State private var failed: String?
+    @State private var searchTask: Task<Void, Never>?
     @State private var showLog = false
-    @State private var confirmReset = false
+
+    private struct Mood: Hashable {
+        let title: String
+        let icon: String
+    }
+
+    private let moods = [
+        Mood(title: "Éxitos del momento", icon: "flame.fill"), Mood(title: "Reggaetón", icon: "speaker.wave.3.fill"),
+        Mood(title: "Pop en español", icon: "sparkles"), Mood(title: "Rock clásico", icon: "guitars.fill"),
+        Mood(title: "Baladas", icon: "heart.fill"), Mood(title: "Electrónica", icon: "waveform"),
+        Mood(title: "Salsa", icon: "music.quarternote.3"), Mood(title: "Lo-fi para concentrarse", icon: "headphones")
+    ]
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button { Theme.tap(); youtube.goBack() } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 34, height: 38)
+            header
+            List {
+                if searching {
+                    HStack { Spacer(); ProgressView().tint(Theme.secondary); Spacer() }
+                        .padding(.vertical, 40).plainRow()
+                } else if let failed {
+                    failure(failed).plainRow()
+                } else if !results.isEmpty {
+                    resultsSection
+                } else {
+                    home
                 }
-                .disabled(!youtube.canGoBack)
-                .opacity(youtube.canGoBack ? 1 : 0.3)
-                .accessibilityLabel("Atrás")
+                Color.clear.frame(height: 12).plainRow()
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.immediately)
+        }
+        .sheet(isPresented: $showLog) { LogView() }
+        .onChange(of: query) { text in
+            if text.trimmingCharacters(in: .whitespaces).isEmpty {
+                searchTask?.cancel()
+                results = []
+                failed = nil
+                searching = false
+            }
+        }
+    }
 
-                SearchField(placeholder: "Buscar en YouTube", text: $query) {
-                    youtube.search(query)
-                }
+    // MARK: - Cabecera
 
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("YouTube").font(.system(size: 34, weight: .bold, design: .rounded))
+                Spacer()
+                Label("Sin anuncios", systemImage: "checkmark.shield.fill")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Theme.surfaceStrong, in: Capsule())
+                    .foregroundStyle(Theme.cyan)
                 Menu {
-                    Button { youtube.goHome() } label: { Label("Inicio", systemImage: "house") }
-                    Button { youtube.reload() } label: { Label("Recargar", systemImage: "arrow.clockwise") }
-                    Section(youtube.blockerActive ? "Bloqueo de anuncios activo · \(youtube.adsSkipped) saltados"
-                                                  : "Bloqueo de anuncios en la página") {
-                        Button { showLog = true } label: { Label("Registro", systemImage: "doc.text") }
-                        Button(role: .destructive) { confirmReset = true } label: {
-                            Label("Restablecer YouTube", systemImage: "trash")
+                    Text(player.isReady ? "Reproductor listo" : "Preparando el reproductor…")
+                    Button { showLog = true } label: { Label("Registro", systemImage: "doc.text") }
+                    if !library.recent.isEmpty {
+                        Button(role: .destructive) { library.clearRecent() } label: {
+                            Label("Borrar historial", systemImage: "trash")
                         }
                     }
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 34, height: 38)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.surfaceStrong, in: Circle())
                 }
-                .accessibilityLabel("Más")
+                .accessibilityLabel("Más opciones")
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            SearchField(placeholder: "Canciones, artistas, álbumes", text: $query) { runSearch(query) }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+    }
 
-            ZStack(alignment: .top) {
-                WebViewHost()
-                if youtube.progress < 1 {
-                    GeometryReader { geo in
-                        Capsule().fill(Theme.accent)
-                            .frame(width: geo.size.width * youtube.progress, height: 2)
-                            .animation(.easeOut(duration: 0.2), value: youtube.progress)
-                    }
-                    .frame(height: 2)
-                    .allowsHitTesting(false)
-                }
+    // MARK: - Resultados
+
+    @ViewBuilder
+    private var resultsSection: some View {
+        HStack(spacing: 10) {
+            PillButton(title: "Reproducir todo", icon: "play.fill", filled: true) {
+                player.play(results, startAt: 0)
+            }
+            PillButton(title: "Aleatorio", icon: "shuffle") {
+                player.play(results.shuffled(), startAt: 0)
             }
         }
-        .background(Theme.background)
-        .sheet(isPresented: $showLog) { LogView() }
-        .confirmationDialog("¿Restablecer YouTube?", isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("Borrar datos y recargar", role: .destructive) { youtube.resetData() }
-        } message: {
-            Text("Se borran las cookies y la caché de YouTube. Si habías iniciado sesión, tendrás que volver a hacerlo.")
+        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 10, trailing: 20))
+        .plainRow()
+
+        Text("Resultados para «\(resultsFor)»")
+            .font(.footnote).foregroundStyle(Theme.tertiary)
+            .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 4, trailing: 20))
+            .plainRow()
+
+        ForEach(results) { song in songRow(song) }
+    }
+
+    // MARK: - Inicio (sin búsqueda)
+
+    @ViewBuilder
+    private var home: some View {
+        sectionTitle("Explorar")
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            ForEach(moods, id: \.title) { mood in
+                Button {
+                    Theme.tap()
+                    query = mood.title
+                    runSearch(mood.title)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: mood.icon)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 22)
+                        Text(mood.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 50)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(Pressable())
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 8, trailing: 20))
+        .plainRow()
+
+        if !library.favorites.isEmpty {
+            HStack {
+                sectionTitleText("Tus favoritas")
+                Spacer()
+                Button { Theme.tap(); player.play(library.favorites.shuffled(), startAt: 0) } label: {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 32, height: 32)
+                        .background(Theme.surfaceStrong, in: Circle())
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Favoritas en aleatorio")
+            }
+            .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
+            .plainRow()
+            ForEach(library.favorites) { song in songRow(song, list: library.favorites) }
+        }
+
+        if !library.recent.isEmpty {
+            sectionTitle("Escuchado recientemente")
+            ForEach(library.recent.prefix(15)) { song in songRow(song) }
+        } else if library.favorites.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "music.note.list")
+                    .font(.system(size: 40, weight: .light))
+                    .foregroundStyle(Theme.accent)
+                Text("Busca cualquier canción").font(.headline)
+                Text("Suena al momento, sin anuncios, y sigue con canciones parecidas. También con el móvil bloqueado.")
+                    .font(.subheadline).foregroundStyle(Theme.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 36)
+            .padding(.horizontal, 24)
+            .plainRow()
+        }
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        sectionTitleText(text)
+            .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
+            .plainRow()
+    }
+
+    private func sectionTitleText(_ text: String) -> some View {
+        Text(text).font(.title3.weight(.bold))
+    }
+
+    private func failure(_ text: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 36, weight: .light))
+                .foregroundStyle(Theme.secondary)
+            Text(text).font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
+            PillButton(title: "Reintentar", icon: "arrow.clockwise") { runSearch(query) }
+                .frame(maxWidth: 200)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+    }
+
+    // MARK: - Fila de canción
+
+    /// Tocar: suena esa canción y después otras parecidas. Con `list`, sigue con esa lista.
+    private func songRow(_ song: YouTubeSong, list: [YouTubeSong]? = nil) -> some View {
+        let isCurrent = player.current?.id == song.id
+        return YouTubeRow(song: song, isCurrent: isCurrent, isPlaying: player.isPlaying,
+                          isFavorite: library.isFavorite(song)) { action in
+            switch action {
+            case .playNext: player.playNext(song)
+            case .addToQueue: player.addToQueue(song)
+            case .favorite: library.toggleFavorite(song)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            Theme.tap()
+            if isCurrent {
+                showPlayer = true
+            } else if let list, let position = list.firstIndex(of: song) {
+                player.play(list, startAt: position)
+            } else {
+                player.playSong(song)
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 5, trailing: 8))
+        .plainRow()
+        .swipeActions(edge: .leading) {
+            Button { player.addToQueue(song) } label: { Label("A la cola", systemImage: "text.badge.plus") }
+                .tint(Theme.violet)
+        }
+    }
+
+    // MARK: - Búsqueda
+
+    private func runSearch(_ text: String) {
+        let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        searchTask?.cancel()
+        searching = true
+        failed = nil
+        searchTask = Task {
+            do {
+                let found = try await YouTubeSearch.search(q)
+                guard !Task.isCancelled else { return }
+                results = found
+                resultsFor = q
+                searching = false
+                if found.isEmpty { failed = "No hay resultados para «\(q)»." }
+                Log.add("Búsqueda «\(q)»: \(found.count) canciones")
+            } catch {
+                guard !Task.isCancelled else { return }
+                searching = false
+                failed = error.localizedDescription
+                Log.add("Búsqueda «\(q)» falló: \(error.localizedDescription)")
+            }
         }
     }
 }
 
-/// Muestra el navegador de YouTube (siempre el mismo, para que no se corte lo que suena).
-struct WebViewHost: UIViewRepresentable {
-    func makeUIView(context: Context) -> WKWebView { YouTubeBrowser.shared.webView }
+enum SongAction { case playNext, addToQueue, favorite }
+
+struct YouTubeRow: View {
+    let song: YouTubeSong
+    let isCurrent: Bool
+    let isPlaying: Bool
+    let isFavorite: Bool
+    let onAction: (SongAction) -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RemoteArtwork(url: song.thumbnailURL, size: 48, radius: 8)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(song.title)
+                    .font(.body.weight(isCurrent ? .semibold : .regular))
+                    .foregroundStyle(isCurrent ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white))
+                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if isFavorite {
+                        Image(systemName: "heart.fill").font(.system(size: 9)).foregroundStyle(Theme.violet)
+                    }
+                    Text(song.subtitle).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if isCurrent { Equalizer(playing: isPlaying) }
+            Menu {
+                Button { onAction(.playNext) } label: { Label("Reproducir a continuación", systemImage: "text.insert") }
+                Button { onAction(.addToQueue) } label: { Label("Añadir a la cola", systemImage: "text.badge.plus") }
+                Button { onAction(.favorite) } label: {
+                    Label(isFavorite ? "Quitar de favoritas" : "Añadir a favoritas",
+                          systemImage: isFavorite ? "heart.slash" : "heart")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.secondary)
+                    .frame(width: 34, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Opciones de \(song.title)")
+        }
+    }
+}
+
+/// Coloca el reproductor de YouTube en la ventana (tapado por la app). Tiene que estar en pantalla
+/// para que iOS lo trate como un reproductor normal; siempre es el mismo, para que no se corte.
+struct YouTubePlayerHost: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView { YouTubePlayer.shared.webView }
     func updateUIView(_ view: WKWebView, context: Context) {}
 }
 

@@ -3,13 +3,14 @@ import SwiftUI
 
 /// Prisma 3: dos cosas bien hechas.
 /// 1. Tu música guardada (archivos importados y la biblioteca del iPhone).
-/// 2. YouTube, con bloqueo de anuncios como Brave, que sigue sonando con el móvil bloqueado.
+/// 2. Música de YouTube sin anuncios, en un reproductor como el de Spotify, que sigue sonando
+///    con el móvil bloqueado.
 @main
 struct PrismaApp: App {
     init() {
         AudioSessionSetup.activate()
         _ = LocalPlayer.shared
-        _ = YouTubeBrowser.shared
+        _ = YouTubePlayer.shared
         LocalLibrary.shared.reload()
     }
 

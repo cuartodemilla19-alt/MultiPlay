@@ -156,7 +156,8 @@ struct SongRow: View {
     }
 }
 
-private extension View {
+extension View {
+    /// Fila de lista sin fondo ni separador.
     func plainRow() -> some View {
         listRowBackground(Color.clear).listRowSeparator(.hidden)
     }

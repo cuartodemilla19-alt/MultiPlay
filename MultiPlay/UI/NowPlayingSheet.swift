@@ -1,39 +1,75 @@
 import SwiftUI
 
-/// Reproductor a pantalla completa de la música guardada.
-struct NowPlayingSheet: View {
-    @ObservedObject private var player = LocalPlayer.shared
+/// Reproductor a pantalla completa (igual para tu música y para YouTube).
+struct NowPlayingSheet<P: PlayerControls>: View {
+    @ObservedObject var player: P
+    @ObservedObject private var library = YouTubeLibrary.shared
     @State private var scrub: Double?
     @State private var backdrop: UIImage?
+    @State private var showQueue = false
+
+    /// La canción de YouTube que suena (para favoritas).
+    private var youtubeSong: YouTubeSong? { (player as? YouTubePlayer)?.current }
 
     var body: some View {
         GeometryReader { geo in
-            let side = min(geo.size.width - 56, geo.size.height * 0.45)
+            let side = min(geo.size.width - 56, geo.size.height * 0.42)
             VStack(spacing: 0) {
-                Spacer(minLength: 24)
-                Artwork(song: player.current, size: side, radius: 22)
+                Text(player.sourceLabel.uppercased())
+                    .font(.caption2.weight(.semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(Theme.secondary)
+                    .padding(.top, 22)
+                Spacer(minLength: 16)
+                CoverArt(source: player.nowArtwork, size: side, radius: 22)
                     .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
                     .scaleEffect(player.isPlaying ? 1 : 0.9)
                     .animation(.spring(response: 0.45, dampingFraction: 0.75), value: player.isPlaying)
                 Spacer(minLength: 24)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(player.current?.title ?? "—")
-                        .font(.title2.weight(.bold)).lineLimit(1)
-                    Text(player.current?.artist ?? "")
-                        .font(.body).foregroundStyle(Theme.secondary).lineLimit(1)
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(player.nowTitle.isEmpty ? "—" : player.nowTitle)
+                            .font(.title2.weight(.bold)).lineLimit(1)
+                        Text(player.nowArtist)
+                            .font(.body).foregroundStyle(Theme.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if let song = youtubeSong {
+                        let favorite = library.isFavorite(song)
+                        Button { Theme.tap(); library.toggleFavorite(song) } label: {
+                            Image(systemName: favorite ? "heart.fill" : "heart")
+                                .font(.system(size: 24))
+                                .foregroundStyle(favorite ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white))
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(Pressable())
+                        .accessibilityLabel(favorite ? "Quitar de favoritas" : "Añadir a favoritas")
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
 
                 scrubber.padding(.top, 22)
                 controls.padding(.top, 18)
-                Spacer(minLength: 30)
+                HStack {
+                    Spacer()
+                    Button { Theme.tap(); showQueue = true } label: {
+                        Image(systemName: "list.bullet")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(Theme.secondary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(Pressable())
+                    .accessibilityLabel("A continuación")
+                }
+                .padding(.top, 8)
+                Spacer(minLength: 20)
             }
             .padding(.horizontal, 28)
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .background { background }
-        .task(id: player.current?.id) { backdrop = await ArtworkLoader.shared.image(for: player.current) }
+        .task(id: player.nowArtwork) { backdrop = await RemoteImages.shared.image(for: player.nowArtwork) }
+        .sheet(isPresented: $showQueue) { QueueView(player: player) }
         .preferredColorScheme(.dark)
     }
 
@@ -78,25 +114,32 @@ struct NowPlayingSheet: View {
             Button { Theme.tap(); player.toggleShuffle() } label: {
                 Image(systemName: "shuffle").font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(player.shuffle ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.secondary))
+                    .frame(width: 40, height: 40)
             }
             .accessibilityLabel("Aleatorio")
             Spacer()
             Button { Theme.tap(); player.previous() } label: {
-                Image(systemName: "backward.fill").font(.system(size: 28))
+                Image(systemName: "backward.fill").font(.system(size: 28)).frame(width: 48, height: 48)
             }
             .accessibilityLabel("Anterior")
             Spacer()
             Button { Theme.tap(); player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(.black)
-                    .frame(width: 76, height: 76)
-                    .background(Circle().fill(.white))
+                ZStack {
+                    Circle().fill(.white)
+                    if player.isBuffering && !player.isPlaying {
+                        ProgressView().tint(.black).scaleEffect(1.3)
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 30))
+                            .foregroundStyle(.black)
+                    }
+                }
+                .frame(width: 76, height: 76)
             }
             .accessibilityLabel(player.isPlaying ? "Pausa" : "Reproducir")
             Spacer()
             Button { Theme.tap(); player.next() } label: {
-                Image(systemName: "forward.fill").font(.system(size: 28))
+                Image(systemName: "forward.fill").font(.system(size: 28)).frame(width: 48, height: 48)
             }
             .accessibilityLabel("Siguiente")
             Spacer()
@@ -104,10 +147,72 @@ struct NowPlayingSheet: View {
                 Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(player.repeatMode == .off ? AnyShapeStyle(Theme.secondary) : AnyShapeStyle(Theme.accent))
+                    .frame(width: 40, height: 40)
             }
             .accessibilityLabel("Repetir")
         }
         .buttonStyle(Pressable())
         .foregroundStyle(.white)
+    }
+}
+
+/// «A continuación»: la cola. Tocar una canción salta a ella.
+struct QueueView<P: PlayerControls>: View {
+    @ObservedObject var player: P
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let upcoming = player.upNext
+        NavigationStack {
+            List {
+                Section("Sonando") {
+                    HStack(spacing: 12) {
+                        CoverArt(source: player.nowArtwork, size: 44, radius: 6)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(player.nowTitle).font(.body.weight(.semibold)).foregroundStyle(Theme.accent).lineLimit(1)
+                            Text(player.nowArtist).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        Equalizer(playing: player.isPlaying)
+                    }
+                    .listRowBackground(Color.clear)
+                }
+                Section("A continuación") {
+                    if upcoming.isEmpty {
+                        Text("No hay más canciones en la cola.")
+                            .font(.subheadline).foregroundStyle(Theme.secondary)
+                            .listRowBackground(Color.clear)
+                    }
+                    ForEach(upcoming) { entry in
+                        Button {
+                            Theme.tap()
+                            player.jump(to: entry.position)
+                        } label: {
+                            HStack(spacing: 12) {
+                                CoverArt(source: entry.artwork, size: 44, radius: 6)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.title).font(.body).foregroundStyle(.white).lineLimit(1)
+                                    Text(entry.artist).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .navigationTitle("Cola")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Listo") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
     }
 }

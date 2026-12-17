@@ -4,33 +4,73 @@ import XCTest
 
 /// Recoge los mensajes que la página envía a la app.
 private final class Recorder: NSObject, WKScriptMessageHandler {
-    var events: [String] = []
+    var messages: [[String: Any]] = []
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        if let body = message.body as? [String: Any], let event = body["ev"] as? String { events.append(event) }
+        if let body = message.body as? [String: Any] { messages.append(body) }
+    }
+    func count(_ event: String, id: String? = nil) -> Int {
+        messages.filter { $0["ev"] as? String == event && (id == nil || $0["id"] as? String == id) }.count
     }
 }
 
-/// El código que va dentro de la página de YouTube, probado en una página local (sin internet).
-final class PageScriptTests: XCTestCase {
+/// Reproductor de YouTube de mentira (misma interfaz que el de verdad), para probar player.js
+/// en el WebKit real de iOS sin internet.
+private let fakePlayer = """
+(function () {
+  var p = document.createElement('div'); p.id = 'movie_player';
+  var v = document.createElement('video'); p.appendChild(v); document.body.appendChild(p);
+  var paused = true, ended = false;
+  Object.defineProperty(v, 'paused', { get: function () { return paused; } });
+  Object.defineProperty(v, 'ended', { get: function () { return ended; } });
+  v.play = function () { if (!paused) return Promise.resolve(); paused = false; ended = false; v.dispatchEvent(new Event('play')); return Promise.resolve(); };
+  v.pause = function () { if (paused) return; paused = true; v.dispatchEvent(new Event('pause')); };
+  window.fake = { state: -1, id: null, t: 0, d: 200, loads: [], seeks: [], response: { playabilityStatus: { status: 'OK' } } };
+  p.loadVideoById = function (o) {
+    fake.loads.push(o.videoId); fake.id = o.videoId; fake.state = 3; fake.t = 0; ended = false;
+    setTimeout(function () { fake.state = 1; v.play(); }, 200);
+  };
+  p.playVideo = function () { fake.state = 1; v.play(); };
+  p.pauseVideo = function () { fake.state = 2; v.pause(); };
+  p.seekTo = function (t) { fake.t = t; fake.seeks.push(t); };
+  p.getPlayerState = function () { return fake.state; };
+  p.getCurrentTime = function () { return fake.t; };
+  p.getDuration = function () { return fake.d; };
+  p.getVideoData = function () { return { video_id: fake.id }; };
+  p.getPlayerResponse = function () { return fake.response; };
+  p.unMute = function () {}; p.setVolume = function () {}; p.setPlaybackQualityRange = function () {};
+  setInterval(function () { if (fake.state === 1 && !paused) fake.t += 0.25; }, 250);
+  window.fakeEnd = function () { fake.state = 0; ended = true; paused = true; v.dispatchEvent(new Event('ended')); };
+})();
+"""
+
+/// player.js dentro del WebKit de iOS: cola, siguiente automática, pausas, pantalla bloqueada y errores.
+final class PlayerScriptTests: XCTestCase {
     private var web: WKWebView!
     private var recorder: Recorder!
+    private let ids = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]
 
-    override func setUp() {
-        super.setUp()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
         MainThreadWatchdog.start()
+        let source = try XCTUnwrap(YouTubePlayer.resource("player", "js"), "player.js no está en la app")
         let content = WKUserContentController()
-        content.addUserScript(WKUserScript(source: PageScripts.atStart, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        content.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         recorder = Recorder()
         content.add(recorder, name: "prisma")
         let config = WKWebViewConfiguration()
         config.userContentController = content
-        web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: config)
-        web.loadHTMLString("<html><body><div id='app'></div></body></html>", baseURL: URL(string: "https://m.youtube.com/"))
-        XCTAssertTrue(spin(10) { self.js("typeof window.__prisma") as? String == "object" }, "El script no se cargó en la página")
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        web = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 180), configuration: config)
+        web.loadHTMLString("<html><body><script>\(fakePlayer)</script></body></html>",
+                           baseURL: URL(string: "https://www.youtube-nocookie.com/embed/test"))
+        XCTAssertTrue(spin(10) { self.recorder.count("ready") > 0 }, "player.js no avisó de que el reproductor está listo")
+        let queue = ids.map { "{id:'\($0)', title:'Canción \($0.prefix(1))', artist:'Prueba'}" }.joined(separator: ",")
+        js("__prisma.setQueue([\(queue)], -1)")
     }
 
     override func tearDown() {
-        web.configuration.userContentController.removeScriptMessageHandler(forName: "prisma")
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "prisma")
         web = nil
         super.tearDown()
     }
@@ -39,138 +79,245 @@ final class PageScriptTests: XCTestCase {
     private func js(_ script: String) -> Any? {
         var done = false
         var result: Any?
-        web.evaluateJavaScript(script) { value, _ in result = value; done = true }
+        web.evaluateJavaScript(script) { value, error in
+            if let error { print("[T] JS: \(error)") }
+            result = value
+            done = true
+        }
         spin(5) { done }
         return result
     }
 
-    func testRemovesAdsFromThePlayerResponse() {
-        let parsed = js("""
-            JSON.stringify(JSON.parse('{"adPlacements":[1],"playerAds":[2],"adSlots":[3],"videoDetails":{"title":"x"}}'))
-            """) as? String
-        XCTAssertEqual(parsed, #"{"videoDetails":{"title":"x"}}"#)
+    private func paused() -> Bool { js("document.querySelector('video').paused") as? Bool ?? false }
 
-        let nested = js("""
-            JSON.stringify(JSON.parse('[{"playerResponse":{"adPlacements":[1],"streamingData":{}}}]'))
-            """) as? String
-        XCTAssertEqual(nested, #"[{"playerResponse":{"streamingData":{}}}]"#)
-
-        let initial = js("""
-            window.ytInitialPlayerResponse = { adPlacements: [1], playerAds: [1], videoDetails: { videoId: 'a' } };
-            JSON.stringify(window.ytInitialPlayerResponse)
-            """) as? String
-        XCTAssertEqual(initial, #"{"videoDetails":{"videoId":"a"}}"#)
-
-        js("""
-            new Response('{"adPlacements":[1],"playabilityStatus":{"status":"OK"}}').json()
-              .then(function (o) { window.__fetched = JSON.stringify(o); });
-            1
-            """)
-        XCTAssertTrue(spin(5) { self.js("window.__fetched || ''") as? String == #"{"playabilityStatus":{"status":"OK"}}"# },
-                      "Las respuestas de red siguen trayendo anuncios")
+    func testPlaysAQueueAndAdvancesOnItsOwn() {
+        js("__prisma.playIndex(0, 0)")
+        XCTAssertTrue(spin(5) { self.recorder.count("started", id: self.ids[0]) > 0 }, "La primera canción no empezó")
+        js("fakeEnd()")
+        XCTAssertTrue(spin(5) { self.recorder.count("started", id: self.ids[1]) > 0 }, "No pasó sola a la siguiente")
+        XCTAssertEqual(recorder.count("ended", id: ids[0]), 1)
+        XCTAssertEqual(js("fake.loads.join(',')") as? String, "\(ids[0]),\(ids[1])")
     }
 
-    func testPageAlwaysBelievesItIsVisible() {
-        XCTAssertEqual(js("document.visibilityState") as? String, "visible")
-        XCTAssertEqual(js("document.hidden") as? Bool, false)
+    func testPauseIsRespectedAndPlayResumes() {
+        js("__prisma.playIndex(0, 0)")
+        XCTAssertTrue(spin(5) { self.recorder.count("started") > 0 })
+        js("__prisma.pause()")
+        spin(1.5) { false }
+        XCTAssertTrue(paused(), "La pausa no se respetó")
+        js("__prisma.play()")
+        XCTAssertTrue(spin(2) { !self.paused() }, "Play no volvió a sonar")
     }
 
-    func testSkipsAdsAndRemovesTheAdBlockerWarning() {
-        js("""
-            var p = document.createElement('div');
-            p.className = 'html5-video-player ad-showing';
-            var b = document.createElement('button');
-            b.className = 'ytp-ad-skip-button';
-            b.onclick = function () { window.__skipped = (window.__skipped || 0) + 1; p.className = 'html5-video-player'; };
-            p.appendChild(b);
-            document.body.appendChild(p);
-            document.body.appendChild(document.createElement('ytm-enforcement-message-view-model'));
-            1
-            """)
-        XCTAssertTrue(spin(3) { (self.js("window.__skipped || 0") as? Int ?? 0) >= 1 }, "No pulsó «Saltar anuncio»")
-        XCTAssertTrue(recorder.events.contains("ad"))
-        XCTAssertTrue(spin(3) { self.js("document.querySelector('ytm-enforcement-message-view-model') ? 1 : 0") as? Int == 0 },
-                      "El aviso de bloqueador sigue en pantalla")
+    func testPauseFromIOSWhenLeavingTheAppIsUndone() {
+        js("__prisma.playIndex(0, 0)")
+        XCTAssertTrue(spin(5) { self.recorder.count("started") > 0 })
+        spin(4.2) { false }   // fuera del arranque de la canción
+        js("__prisma.background(true)")
+        js("document.querySelector('video').pause()")   // lo que hace iOS al bloquear
+        XCTAssertTrue(spin(2) { !self.paused() }, "No volvió a sonar tras la pausa de iOS")
+        XCTAssertGreaterThan(recorder.count("autoResume"), 0)
     }
 
-    private func addAudio() {
-        js("""
-            var a = document.createElement('audio');
-            a.id = 'snd';
-            a.play = function () { window.__played = (window.__played || 0) + 1; return Promise.resolve(); };
-            document.body.appendChild(a);
-            1
-            """)
+    func testPauseFromTheLockScreenIsRespected() {
+        js("__prisma.playIndex(0, 0)")
+        XCTAssertTrue(spin(5) { self.recorder.count("started") > 0 })
+        spin(4.2) { false }
+        js("__prisma.background(true)")
+        spin(6.3) { false }   // ya pasó el momento de bloquear
+        js("document.querySelector('video').pause()")   // pausa del usuario en la pantalla bloqueada
+        spin(1.5) { false }
+        XCTAssertTrue(paused(), "Volvió a sonar después de pausar en la pantalla bloqueada")
+        XCTAssertGreaterThan(recorder.count("userPause"), 0)
     }
 
-    private var played: Int { js("window.__played || 0") as? Int ?? 0 }
-
-    func testPauseByTheUserIsRespected() {
-        addAudio()
-        js("document.getElementById('snd').dispatchEvent(new Event('pause')); 1")
-        XCTAssertTrue(spin(2) { self.recorder.events.contains("userPause") })
-        spin(0.8) { false }
-        XCTAssertEqual(played, 0, "Se reanudó una pausa del usuario")
+    func testLockScreenButtons() {
+        js("__prisma.playIndex(0, 0)")
+        XCTAssertTrue(spin(5) { self.recorder.count("started", id: self.ids[0]) > 0 })
+        js("__prisma.remote('nexttrack')")
+        XCTAssertTrue(spin(5) { self.recorder.count("started", id: self.ids[1]) > 0 }, "Siguiente no funcionó")
+        js("__prisma.remote('seekto', {seekTime: 42})")
+        XCTAssertEqual(js("fake.seeks[fake.seeks.length - 1]") as? Double, 42)
+        js("__prisma.remote('pause')")
+        spin(1) { false }
+        XCTAssertTrue(paused())
+        js("__prisma.remote('play')")
+        XCTAssertTrue(spin(2) { !self.paused() })
+        js("fake.t = 1")   // al principio de la canción, «anterior» va a la canción anterior
+        js("__prisma.remote('previoustrack')")
+        XCTAssertTrue(spin(5) { self.recorder.count("started", id: self.ids[0]) > 1 }, "Anterior no funcionó")
     }
 
-    func testPauseCausedByLockingThePhoneResumes() {
-        addAudio()
-        js("window.__prismaBG = Date.now(); document.getElementById('snd').dispatchEvent(new Event('pause')); 1")
-        XCTAssertTrue(spin(2) { self.played == 1 }, "No volvió a sonar tras bloquear la pantalla")
-        XCTAssertFalse(recorder.events.contains("userPause"))
+    func testRepeatOne() {
+        js("__prisma.setRepeat('one'); __prisma.playIndex(2, 0)")
+        XCTAssertTrue(spin(5) { self.recorder.count("started", id: self.ids[2]) > 0 })
+        js("fakeEnd()")
+        spin(1) { false }
+        XCTAssertEqual(js("fake.loads.join(',')") as? String, ids[2], "Con «repetir una» no debe cambiar de canción")
+        XCTAssertEqual(js("fake.seeks[fake.seeks.length - 1]") as? Double, 0)
     }
 
-    func testLockScreenPauseIsNotUndone() {
-        addAudio()
-        js("window.__prismaBG = Date.now(); window.__prisma.pause(); document.getElementById('snd').dispatchEvent(new Event('pause')); 1")
-        spin(0.8) { false }
-        XCTAssertEqual(played, 0, "Se reanudó aunque se pulsó pausa en la pantalla bloqueada")
-    }
-
-    func testCallOrOtherAppIsNotInterrupted() {
-        addAudio()
-        js("window.__prismaBG = Date.now(); window.__prismaHold = true; document.getElementById('snd').dispatchEvent(new Event('pause')); 1")
-        spin(0.8) { false }
-        XCTAssertEqual(played, 0, "Se reanudó durante una llamada")
-    }
-
-    func testOldBackgroundPausesAreNotResumed() {
-        addAudio()
-        js("window.__prismaBG = Date.now() - 60000; document.getElementById('snd').dispatchEvent(new Event('pause')); 1")
-        spin(0.8) { false }
-        XCTAssertEqual(played, 0)
+    func testUnavailableSongIsReported() {
+        js("fake.response = {playabilityStatus: {status: 'ERROR', reason: 'El vídeo no está disponible'}}")
+        js("__prisma.playIndex(3, 0)")
+        XCTAssertTrue(spin(5) { self.recorder.count("error", id: self.ids[3]) > 0 }, "No avisó de la canción no disponible")
     }
 }
 
-final class AdBlockTests: XCTestCase {
-    func testRulesCompileInWebKit() throws {
-        let data = Data(AdBlock.rulesJSON.utf8)
-        let rules = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
-        XCTAssertGreaterThan(rules.count, 15)
+/// Archivos del reproductor y reglas de bloqueo.
+final class YouTubeSetupTests: XCTestCase {
+    func testPlayerFilesAreInTheApp() {
+        let html = YouTubePlayer.resource("player", "html") ?? ""
+        let js = YouTubePlayer.resource("player", "js") ?? ""
+        XCTAssertTrue(html.contains("youtube-nocookie.com/embed/"), "player.html no está en la app")
+        XCTAssertTrue(js.contains("window.__prisma"), "player.js no está en la app")
+    }
 
+    func testAdBlockRulesCompile() {
+        let rules = (try? JSONSerialization.jsonObject(with: Data(AdBlock.rulesJSON.utf8))) as? [[String: Any]]
+        XCTAssertGreaterThan(rules?.count ?? 0, 10)
         let id = "prisma-test-\(UUID().uuidString)"
-        var compiled: WKContentRuleList?
-        var failure: Error?
-        var done = false
-        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: id, encodedContentRuleList: AdBlock.rulesJSON) {
-            compiled = $0; failure = $1; done = true
+        var compiled: Bool?
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: id, encodedContentRuleList: AdBlock.rulesJSON) { list, error in
+            if let error { print("[T] Reglas: \(error)") }
+            compiled = list != nil
+            WKContentRuleListStore.default().removeContentRuleList(forIdentifier: id) { _ in }
         }
-        XCTAssertTrue(spin(20) { done })
-        XCTAssertNotNil(compiled, "WebKit rechazó las reglas: \(failure?.localizedDescription ?? "-")")
-        WKContentRuleListStore.default().removeContentRuleList(forIdentifier: id) { _ in }
+        XCTAssertTrue(spin(20) { compiled != nil })
+        XCTAssertEqual(compiled, true)
     }
 
-    func testSearchAddress() {
-        XCTAssertEqual(YouTubeBrowser.searchURL("bad bunny & co")?.absoluteString,
-                       "https://m.youtube.com/results?search_query=bad%20bunny%20%26%20co")
-        XCTAssertEqual(YouTubeBrowser.searchURL("canción #1")?.absoluteString,
-                       "https://m.youtube.com/results?search_query=canci%C3%B3n%20%231")
-    }
-
-    func testBrowserIsSetUpToPlayInsideTheApp() {
-        let config = YouTubeBrowser.shared.webView.configuration
+    func testPlayerWebViewSettings() {
+        let config = YouTubePlayer.shared.webView.configuration
         XCTAssertTrue(config.allowsInlineMediaPlayback)
-        XCTAssertTrue(config.mediaTypesRequiringUserActionForPlayback.isEmpty)
-        XCTAssertTrue(config.applicationNameForUserAgent?.contains("Safari") == true)
+        XCTAssertEqual(config.mediaTypesRequiringUserActionForPlayback, [])
+        XCTAssertTrue(config.userContentController.userScripts.contains { !$0.isForMainFrameOnly && $0.source.contains("__prisma") },
+                      "player.js tiene que ir también dentro del reproductor integrado")
+    }
+}
+
+/// Lectura de las respuestas de YouTube Music (sin internet).
+final class YouTubeParsingTests: XCTestCase {
+    private func json(_ text: String) throws -> Any {
+        try JSONSerialization.jsonObject(with: Data(text.utf8))
+    }
+
+    func testParsesSongResults() throws {
+        let data = try json("""
+        {"contents":[{"musicResponsiveListItemRenderer":{
+          "playlistItemData":{"videoId":"fJ9rUzIMcZQ"},
+          "flexColumns":[
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Bohemian Rhapsody"}]}}},
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Queen"},{"text":" • "},{"text":"A Night At The Opera"},{"text":" • "},{"text":"5:55"}]}}}
+          ],
+          "thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://lh3.googleusercontent.com/x=w60-h60-l90-rj"},{"url":"https://lh3.googleusercontent.com/x=w120-h120-l90-rj"}]}}}
+        }},{"musicResponsiveListItemRenderer":{
+          "flexColumns":[
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Despacito","navigationEndpoint":{"watchEndpoint":{"videoId":"kJQP7kiw5Fk"}}}]}}},
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Canción"},{"text":" • "},{"text":"Luis Fonsi"},{"text":" • "},{"text":"4:41"}]}}}
+          ]
+        }}]}
+        """)
+        let songs = YouTubeSearch.parseSearch(data)
+        XCTAssertEqual(songs.map(\.id), ["fJ9rUzIMcZQ", "kJQP7kiw5Fk"])
+        XCTAssertEqual(songs.first?.title, "Bohemian Rhapsody")
+        XCTAssertEqual(songs.first?.artist, "Queen")
+        XCTAssertEqual(songs.first?.album, "A Night At The Opera")
+        XCTAssertEqual(songs.first?.duration, 355)
+        XCTAssertEqual(songs.first?.thumbnail, "https://lh3.googleusercontent.com/x=w544-h544-l90-rj")
+        XCTAssertEqual(songs.last?.artist, "Luis Fonsi")
+        XCTAssertEqual(songs.last?.duration, 281)
+    }
+
+    func testParsesRadio() throws {
+        let data = try json("""
+        {"contents":[{"playlistPanelVideoRenderer":{"videoId":"r3mRYUPUkP8","title":{"runs":[{"text":"Dígale"}]},
+          "longBylineText":{"runs":[{"text":"David Bisbal"},{"text":" • "},{"text":"Corazón Latino"},{"text":" • "},{"text":"2002"}]},
+          "lengthText":{"runs":[{"text":"4:23"}]}}}]}
+        """)
+        let songs = YouTubeSearch.parseRadio(data)
+        XCTAssertEqual(songs.count, 1)
+        XCTAssertEqual(songs.first?.title, "Dígale")
+        XCTAssertEqual(songs.first?.artist, "David Bisbal")
+        XCTAssertEqual(songs.first?.album, "Corazón Latino")
+        XCTAssertEqual(songs.first?.duration, 263)
+    }
+
+    func testDurationsAndIDs() {
+        XCTAssertEqual(YouTubeSearch.parseDuration("3:45"), 225)
+        XCTAssertEqual(YouTubeSearch.parseDuration("1:02:03"), 3723)
+        XCTAssertNil(YouTubeSearch.parseDuration("2751 M reproducciones"))
+        XCTAssertTrue(YouTubeSearch.isValidID("kJQP7kiw5Fk"))
+        XCTAssertFalse(YouTubeSearch.isValidID("a'b"))
+        XCTAssertFalse(YouTubeSearch.isValidID(""))
+    }
+
+    func testRecentAndFavoritesAreSaved() throws {
+        let suite = "prisma.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let a = YouTubeSong(id: "aaaaaaaaaaa", title: "A", artist: "X", album: "", duration: 100, thumbnail: "")
+        let b = YouTubeSong(id: "bbbbbbbbbbb", title: "B", artist: "Y", album: "", duration: 0, thumbnail: "")
+        let library = YouTubeLibrary(defaults: defaults)
+        library.remember(a)
+        library.remember(b)
+        library.remember(a)
+        XCTAssertEqual(library.recent.map(\.id), [a.id, b.id])
+        library.toggleFavorite(b)
+        XCTAssertTrue(library.isFavorite(b))
+        let reopened = YouTubeLibrary(defaults: defaults)
+        XCTAssertEqual(reopened.recent.map(\.id), [a.id, b.id])
+        XCTAssertEqual(reopened.favorites.map(\.id), [b.id])
+        library.toggleFavorite(b)
+        XCTAssertFalse(library.isFavorite(b))
+    }
+}
+
+/// Con internet: búsqueda real y canciones reales sonando en el reproductor de la app.
+/// (Si YouTube le pide verificación al servidor de pruebas, se indica y se omite.)
+final class YouTubeLiveTests: XCTestCase {
+    func testSearchFindsSongs() async throws {
+        let found: [YouTubeSong]
+        do {
+            found = try await YouTubeSearch.search("queen bohemian rhapsody")
+        } catch {
+            throw XCTSkip("Sin respuesta de YouTube Music: \(error.localizedDescription)")
+        }
+        print("[T] Búsqueda: \(found.count) canciones; primera: \(found.first?.title ?? "-") · \(found.first?.artist ?? "-")")
+        XCTAssertGreaterThan(found.count, 3)
+        XCTAssertTrue(found.allSatisfy { YouTubeSearch.isValidID($0.id) && !$0.title.isEmpty })
+    }
+
+    func testPlaysRealSongsWithoutAds() throws {
+        MainThreadWatchdog.start()
+        let player = YouTubePlayer.shared
+        let loaded = spin(40) { player.isReady }
+        print("[T] Reproductor integrado listo: \(loaded)")
+        let songs = [
+            YouTubeSong(id: "fJ9rUzIMcZQ", title: "Bohemian Rhapsody", artist: "Queen", album: "", duration: 355,
+                        thumbnail: "https://i.ytimg.com/vi/fJ9rUzIMcZQ/mqdefault.jpg"),
+            YouTubeSong(id: "kJQP7kiw5Fk", title: "Despacito", artist: "Luis Fonsi", album: "", duration: 281,
+                        thumbnail: "https://i.ytimg.com/vi/kJQP7kiw5Fk/mqdefault.jpg")
+        ]
+        var start = Date()
+        player.play(songs, startAt: 0, radio: false)
+        let first = spin(45) { player.isPlaying && player.current?.id == songs[0].id && player.elapsed > 1 }
+        print(String(format: "[T] YouTube 1ª canción: suena=%@ t=%.1f en %.1f s", "\(first)", player.elapsed, Date().timeIntervalSince(start)))
+        guard first else {
+            let log = Log.shared.text
+            if log.contains("LOGIN_REQUIRED") || log.localizedCaseInsensitiveContains("bot") {
+                throw XCTSkip("YouTube pide verificación a este servidor (pasa en la nube, no en un móvil)")
+            }
+            XCTFail("La canción de YouTube no sonó. Registro:\n\(log)")
+            return
+        }
+        start = Date()
+        player.next()
+        let second = spin(45) { player.isPlaying && player.current?.id == songs[1].id && player.elapsed > 1 }
+        print(String(format: "[T] YouTube siguiente: suena=%@ en %.1f s", "\(second)", Date().timeIntervalSince(start)))
+        XCTAssertTrue(second, "La siguiente canción no sonó")
+        XCTAssertFalse(Log.shared.text.contains("Anuncio"), "Apareció un anuncio")
+        player.pause()
+        XCTAssertTrue(spin(5) { !player.isPlaying }, "La pausa no funcionó")
     }
 }

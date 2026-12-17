@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Prisma</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<script>
+/*
+ * Página del reproductor de Prisma. Contiene el reproductor integrado de YouTube en modo de privacidad
+ * (sin anuncios) y pasa las órdenes de la app a player.js, que vive dentro de ese reproductor.
+ */
+(function () {
+  var frame = null, ready = false, pending = [];
+
+  function post(m) { try { window.webkit.messageHandlers.prisma.postMessage(m); } catch (e) {} }
+  function send(m) {
+    if (ready && frame && frame.contentWindow) frame.contentWindow.postMessage(m, '*');
+    else pending.push(m);
+  }
+
+  window.addEventListener('message', function (e) {
+    if (!frame || e.source !== frame.contentWindow) return;
+    var d = e.data;
+    if (d && typeof d === 'object' && d.prismaReady) {
+      ready = true;
+      var queued = pending; pending = [];
+      queued.forEach(send);
+    }
+  });
+
+  window.prisma = {
+    // Abre el reproductor con una canción. autoplay = empezar a sonar ya.
+    boot: function (id, autoplay) {
+      ready = false;
+      pending = [];
+      if (frame) frame.remove();
+      frame = document.createElement('iframe');
+      frame.setAttribute('allow', 'autoplay; encrypted-media');
+      frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+      frame.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) +
+        '?enablejsapi=1&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3' +
+        '&autoplay=' + (autoplay ? 1 : 0) + '&origin=' + encodeURIComponent(location.origin);
+      document.body.appendChild(frame);
+      post({ ev: 'boot', id: id, autoplay: !!autoplay });
+    },
+    // Orden para el reproductor: prisma.cmd('playIndex', 3)
+    cmd: function (name) {
+      send({ prisma: name, args: Array.prototype.slice.call(arguments, 1) });
+    },
+    isReady: function () { return ready; }
+  };
+  post({ ev: 'page' });
+})();
+</script>
+</body>
+</html>
