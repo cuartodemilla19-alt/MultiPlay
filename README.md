@@ -13,11 +13,25 @@ App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 - Ecualizador de 10 bandas con 17 estilos y preamplificador para tu música guardada (botón de ajustes en la pantalla de la canción).
 - Al poner una fuente se pausa la otra. Llamadas, Siri y auriculares desconectados se respetan.
 
+### Novedades 3.2
+- **No se pausa al salir de la app ni al bloquear**: iOS a veces pausa el vídeo antes de avisar a la app; ahora se detecta (visibilidad real de la página + comprobación en la app) y vuelve a sonar al momento. «Solo audio» quita la pista de vídeo para que iOS lo trate como música.
+- **Ajustes** (pestaña nueva): fundido entre canciones (0–12 s), pausa/play suaves, volumen uniforme, mono y balance; calidad de YouTube (ahorro de datos / automática / alta), solo audio, seguir con canciones parecidas; seguir donde lo dejaste, pausar al desconectar; temporizador; conducción.
+- **Fundido entre canciones** de tu música: dos reproductores que se cruzan con potencia constante.
+- **Volumen uniforme**: lleva cada canción a un nivel parecido (sube las bajas, baja las altas) con limitador.
+- **Temporizador**: 5–90 min o «al acabar la canción»; tu música baja el volumen poco a poco antes de parar.
+- **Seguir donde lo dejaste**: al abrir, la última canción en pausa y en el mismo segundo.
+- **Modo conducción**: botones enormes, texto grande, deslizar para cambiar de canción, pantalla encendida; se puede abrir solo al conectar al coche.
+- **CarPlay**: listas «Inicio» (YouTube) y «Tu música» y «Ahora suena» con aleatorio y repetir. Las listas en la pantalla del coche necesitan el permiso `com.apple.developer.carplay-audio` (cuenta de pago + aprobación de Apple); con la firma gratuita Prisma suena por el coche y se controla desde «Ahora suena» y el volante.
+
 ## Código
 
 ```
 MultiPlay/
   App/PrismaApp.swift          arranque, sesión de audio y registro
+  App/AppSettings.swift        ajustes (fundido, calidad, conducción…)
+  App/SleepTimer.swift         temporizador y fundidos de volumen
+  App/PlaybackMemory.swift     seguir donde lo dejaste
+  CarPlay/                     listas y «Ahora suena» de CarPlay
   Local/LocalLibrary.swift     canciones guardadas (archivos + app Música) y carátulas
   Local/LocalPlayer.swift      reproductor, cola, pantalla bloqueada
   Local/EQTap.swift            ecualizador dentro del reproductor (filtros de 10 bandas)

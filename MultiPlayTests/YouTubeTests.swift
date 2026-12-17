@@ -119,6 +119,29 @@ final class PlayerScriptTests: XCTestCase {
         XCTAssertGreaterThan(recorder.count("autoResume"), 0)
     }
 
+    /// La pausa de iOS llega ANTES que el aviso de la app (lo normal al bloquear): debe volver a sonar.
+    func testPauseFromIOSBeforeTheAppNoticesIsUndone() {
+        js("__prisma.playIndex(0, 0)")
+        XCTAssertTrue(spin(5) { self.recorder.count("started") > 0 })
+        spin(4.2) { false }
+        js("Object.defineProperty(Document.prototype, 'visibilityState', {configurable: true, get: function () { return 'hidden'; }})")
+        js("document.querySelector('video').pause()")
+        XCTAssertTrue(spin(1.5) { !self.paused() }, "No volvió a sonar cuando iOS pausó antes del aviso")
+        XCTAssertEqual(recorder.count("userPause"), 0, "La pausa de iOS se tomó como pausa tuya")
+    }
+
+    func testStopAfterCurrentSong() {
+        js("__prisma.playIndex(0, 0)")
+        XCTAssertTrue(spin(5) { self.recorder.count("started", id: self.ids[0]) > 0 })
+        js("__prisma.setStopAfter(true)")
+        js("fakeEnd()")
+        spin(1.5) { false }
+        XCTAssertEqual(recorder.count("sleepStop"), 1, "El temporizador no paró al acabar la canción")
+        XCTAssertEqual(js("fake.loads.join(',')") as? String, ids[0], "Pasó a la siguiente con el temporizador")
+        js("__prisma.setQuality('alta'); __prisma.setAudioOnly(false); __prisma.setAudioOnly(true)")
+        XCTAssertEqual(recorder.count("error"), 0)
+    }
+
     func testPauseFromTheLockScreenIsRespected() {
         js("__prisma.playIndex(0, 0)")
         XCTAssertTrue(spin(5) { self.recorder.count("started") > 0 })

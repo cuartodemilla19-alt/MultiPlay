@@ -65,7 +65,10 @@
     selfPauseAt: 0,
     adStart: 0,
     adMuted: false,
-    lastPost: ''
+    lastPost: '',
+    audioOnly: true,    // sin pista de vídeo (sigue sonando en segundo plano)
+    quality: 'datos',   // datos | auto | alta
+    stopAfter: false    // temporizador: parar al acabar esta canción
   };
 
   function player() { return document.getElementById('movie_player'); }
@@ -82,13 +85,45 @@
 
   // ---------------------------------------------------------------- 1. Siempre «visible»
   // YouTube y WebKit pausan si creen que nadie mira: la página dice que siempre está a la vista.
+  // (Se guarda la visibilidad real: sirve para saber que iOS acaba de mandar la app al fondo.)
+  function realVisibility() {
+    try {
+      var d = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+      return d && d.get ? d.get.call(document) : 'visible';
+    } catch (e) { return 'visible'; }
+  }
+  var lastRealVisibility = realVisibility(), hiddenAt = 0;
   try {
     Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });
     Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function () { return false; } });
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'visible'; } });
   } catch (e) {}
   ['visibilitychange', 'webkitvisibilitychange'].forEach(function (t) {
-    document.addEventListener(t, function (e) { e.stopImmediatePropagation(); }, true);
+    document.addEventListener(t, function (e) {
+      e.stopImmediatePropagation();
+      var state = realVisibility();
+      if (state !== 'visible' && lastRealVisibility === 'visible') hiddenAt = now();
+      lastRealVisibility = state;
+    }, true);
+  });
+
+  /** ¿iOS acaba de mandar la app al fondo o bloquear el móvil? */
+  function leavingNow() {
+    return realVisibility() !== 'visible' || now() - hiddenAt < 6000 || (S.bg && now() - S.bgAt < 6000);
+  }
+
+  // Solo audio: sin la pista de vídeo, iOS trata la canción como audio y no la corta al salir
+  // de la app ni al bloquear (a los vídeos sí). Además gasta menos batería.
+  function audioOnly(v) {
+    var vt = v && v.videoTracks;
+    if (!vt) return;
+    for (var i = 0; i < vt.length; i++) {
+      var want = !S.audioOnly && i === 0;
+      if (vt[i].selected !== want) { try { vt[i].selected = want; } catch (e) {} }
+    }
+  }
+  ['loadedmetadata', 'playing'].forEach(function (t) {
+    document.addEventListener(t, function (e) { if (e.target instanceof HTMLMediaElement) audioOnly(e.target); }, true);
   });
 
   // ---------------------------------------------------------------- 2. Anuncios (por si apareciera alguno)
@@ -124,7 +159,11 @@
 
   function quality() {
     var p = player();
-    if (p && p.setPlaybackQualityRange) { try { p.setPlaybackQualityRange('tiny', 'small'); } catch (e) {} }
+    if (!p || !p.setPlaybackQualityRange || S.quality === 'auto') return;
+    try {
+      if (S.quality === 'alta') p.setPlaybackQualityRange('hd720', 'hd1080');
+      else p.setPlaybackQualityRange('tiny', 'small');
+    } catch (e) {}
   }
 
   function begin(item, index) {
@@ -202,23 +241,42 @@
     if (adShowing() || !S.current || S.endedFor === S.current) return;
     S.endedFor = S.current;
     post({ ev: 'ended', id: S.current });
+    if (S.stopAfter) {   // temporizador «al acabar la canción»
+      S.stopAfter = false;
+      S.want = false;
+      post({ ev: 'sleepStop', id: S.current });
+      return;
+    }
     next(true);
   }
   document.addEventListener('ended', function (e) { if (e.target instanceof HTMLMediaElement) onEnded(); }, true);
 
   // ---------------------------------------------------------------- 4. Pausas que no pidió la app
-  // iOS pausa el vídeo al salir de la app o bloquear el móvil: eso se deshace.
-  // Una pausa más tarde (pantalla bloqueada, Centro de control, auriculares) es tuya y se respeta.
+  // iOS pausa el vídeo al salir de la app o bloquear el móvil: eso se deshace AL MOMENTO
+  // (si se espera, iOS congela la página y ya no se puede). Se mira la visibilidad real de iOS,
+  // no solo el aviso de la app, que puede llegar después de la pausa.
+  // Las pausas tuyas (app, pantalla bloqueada, Centro de control) llegan por otro camino y se respetan.
+  function resumeIfStillWanted(v, reason) {
+    if (S.want && !S.hold && v.paused && !v.ended && !adShowing()) {
+      tryPlay(v);
+      var p = player();
+      if (p && p.playVideo) { try { p.playVideo(); } catch (e) {} }
+      post({ ev: 'autoResume', bg: S.bg, why: reason + ' (reintento)' });
+    }
+  }
   document.addEventListener('pause', function (e) {
     var v = e.target;
     if (!(v instanceof HTMLMediaElement) || v.ended || adShowing() || !S.want) return;
     if (now() - S.selfPauseAt < 1000) return;
-    var justLeft = S.bg && now() - S.bgAt < 6000;
+    var justLeft = leavingNow();
     var loading = now() - S.loadAt < 4000;
     if (!S.hold && (justLeft || loading)) {
-      setTimeout(function () {
-        if (S.want && !S.hold && v.paused && !v.ended && !adShowing()) { tryPlay(v); post({ ev: 'autoResume', bg: S.bg }); }
-      }, 350);
+      audioOnly(v);
+      tryPlay(v);   // en el mismo instante, antes de que iOS congele la página
+      [80, 400, 1200, 2500].forEach(function (ms) {
+        setTimeout(function () { resumeIfStillWanted(v, justLeft ? 'segundo plano' : 'carga'); }, ms);
+      });
+      post({ ev: 'autoResume', bg: justLeft, why: justLeft ? 'segundo plano' : 'carga' });
     } else {
       S.want = false;
       post({ ev: 'userPause' });
@@ -304,6 +362,13 @@
         try { var q = new URL(src).searchParams; kind += ' itag ' + q.get('itag') + ' ' + (q.get('mime') || ''); } catch (e) {}
       }
       out.push('fuente ' + kind + ' (MSE ' + (window.MediaSource ? 'sí' : 'no') + ', MMS ' + (window.ManagedMediaSource ? 'sí' : 'no') + ')');
+      var vt = v && v.videoTracks;
+      if (vt) {
+        var on = 0;
+        for (var k = 0; k < vt.length; k++) if (vt[k].selected) on++;
+        out.push('pistas de vídeo ' + vt.length + ' (activas ' + on + ', solo audio ' + (S.audioOnly ? 'sí' : 'no') + ')');
+      }
+      out.push('visibilidad ' + realVisibility());
       if (v && v.buffered && v.buffered.length) out.push('búfer hasta ' + v.buffered.end(v.buffered.length - 1).toFixed(1) + ' s');
       var media = performance.getEntriesByType('resource').filter(function (e) { return /googlevideo|videoplayback/.test(e.name); });
       var bytes = 0;
@@ -386,7 +451,14 @@
     setRepeat: function (mode) { S.repeat = mode; },
     setRate: function (r) { S.rate = r; var v = vid(); if (v && !adShowing()) v.playbackRate = r; },
     setHold: function (on) { S.hold = !!on; if (!on && S.want) play(); },
-    background: function (on) { S.bg = !!on; S.bgAt = now(); },
+    background: function (on) {
+      S.bg = !!on; S.bgAt = now();
+      var v = vid();
+      if (on) { audioOnly(v); if (S.want && !S.hold && v && v.paused && !v.ended) tryPlay(v); }
+    },
+    setAudioOnly: function (on) { S.audioOnly = !!on; audioOnly(vid()); },
+    setQuality: function (mode) { S.quality = mode === 'auto' || mode === 'alta' ? mode : 'datos'; quality(); },
+    setStopAfter: function (on) { S.stopAfter = !!on; },
     resume: function () { if (S.want) play(); },
     remote: function (action, arg) { if (remote[action]) remote[action](arg); },   // para las pruebas
     report: function () { post({ ev: 'diag', id: S.current, text: diag() }); },

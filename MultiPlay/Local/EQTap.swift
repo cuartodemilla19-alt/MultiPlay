@@ -16,13 +16,14 @@ final class DSPParams {
     private var balance: Float = 0
     private var mono = false
     private var limiter = true
+    private var normalize = false
 
     private init() {
         lock = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
         lock.initialize(to: os_unfair_lock())
     }
 
-    func set(enabled: Bool, gains: [Float], preamp: Float, balance: Float, mono: Bool, limiter: Bool) {
+    func set(enabled: Bool, gains: [Float], preamp: Float, balance: Float, mono: Bool, limiter: Bool, normalize: Bool = false) {
         os_unfair_lock_lock(lock)
         self.enabled = enabled
         for i in 0..<10 { self.gains[i] = i < gains.count ? gains[i] : 0 }
@@ -30,6 +31,7 @@ final class DSPParams {
         self.balance = balance
         self.mono = mono
         self.limiter = limiter
+        self.normalize = normalize
         version &+= 1
         os_unfair_lock_unlock(lock)
     }
@@ -45,6 +47,7 @@ final class DSPParams {
             ctx.balance = balance
             ctx.mono = mono
             ctx.limiter = limiter
+            ctx.normalize = normalize
             ctx.needsCoefficients = true
         }
         os_unfair_lock_unlock(lock)
@@ -64,7 +67,13 @@ final class TapContext {
     var balance: Float = 0
     var mono = false
     var limiter = true
+    var normalize = false
     var needsCoefficients = true
+
+    /// Volumen uniforme: nivel medio al que se lleva cada canción (unos −18 dBFS).
+    static let levelTarget: Float = 0.12
+    private var level: Float = TapContext.levelTarget
+    private var levelGain: Float = 1
 
     private var sampleRate: Double = 44100
     private var supported = false
@@ -95,6 +104,8 @@ final class TapContext {
         supported = (flags & kAudioFormatFlagIsFloat) != 0 && format.mBitsPerChannel == 32
         interleaved = (flags & kAudioFormatFlagIsNonInterleaved) == 0
         state.update(repeating: 0, count: 160)
+        level = Self.levelTarget
+        levelGain = 1
         needsCoefficients = true
     }
 
@@ -158,7 +169,7 @@ final class TapContext {
     func process(_ buffers: UnsafeMutableAudioBufferListPointer, frames: Int) {
         DSPParams.shared.sync(into: self)
         let stereoStage = mono || abs(balance) > 0.01
-        guard supported, frames > 0, enabled || stereoStage else { return }
+        guard supported, frames > 0, enabled || stereoStage || normalize else { return }
         if needsCoefficients { computeCoefficients() }
 
         if interleaved {
@@ -184,6 +195,51 @@ final class TapContext {
                 stereo(l.assumingMemoryBound(to: Float.self), r.assumingMemoryBound(to: Float.self), count: n, stride: 1)
             }
         }
+        if normalize { applyLevel(buffers, frames: frames) }
+    }
+
+    /// Volumen uniforme: sigue el nivel medio de la canción (unos 3 s; más rápido si sube de golpe)
+    /// y la sube o baja hacia el mismo nivel (entre −10 y +9,5 dB), con un limitador suave.
+    private func applyLevel(_ buffers: UnsafeMutableAudioBufferListPointer, frames: Int) {
+        var sum: Float = 0
+        var count = 0
+        for buffer in buffers {
+            guard let raw = buffer.mData else { continue }
+            let n = Int(buffer.mDataByteSize) / 4
+            let p = raw.assumingMemoryBound(to: Float.self)
+            var i = 0
+            while i < n { let x = p[i]; sum += x * x; i += 1 }
+            count += n
+        }
+        guard count > 0 else { return }
+        let rms = (sum / Float(count)).squareRoot()
+        if rms > 0.003 {   // los silencios no cuentan
+            let seconds: Float = rms > level * 1.5 ? 0.6 : 3
+            let a = min(1, Float(frames) / (Float(sampleRate) * seconds))
+            level += (rms - level) * a
+        }
+        let wanted = min(max(Self.levelTarget / max(level, 0.0001), 0.3), 3.0)
+        let start = levelGain
+        let perFrame = (wanted - start) / Float(max(frames, 1))
+        for buffer in buffers {
+            guard let raw = buffer.mData else { continue }
+            let channels = max(1, Int(buffer.mNumberChannels))
+            let n = Int(buffer.mDataByteSize) / 4
+            let p = raw.assumingMemoryBound(to: Float.self)
+            var i = 0
+            while i < n {
+                let g = start + perFrame * Float(i / channels)
+                var x = p[i] * g
+                let a = abs(x)
+                if a > 0.85 {
+                    let y = 0.85 + 0.15 * tanh((a - 0.85) / 0.15)
+                    x = x < 0 ? -y : y
+                }
+                p[i] = x
+                i += 1
+            }
+        }
+        levelGain = wanted
     }
 
     private func processChannel(_ p: UnsafeMutablePointer<Float>, count: Int, stride: Int, channel: Int) {

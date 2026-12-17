@@ -1,0 +1,72 @@
+import Foundation
+
+/// Ajustes de la app (pestaña Ajustes). Se guardan en el iPhone.
+final class AppSettings: ObservableObject {
+    static let shared = AppSettings()
+
+    enum YouTubeQuality: String, CaseIterable, Identifiable {
+        case datos, auto, alta
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .datos: return "Ahorro de datos"
+            case .auto: return "Automática"
+            case .alta: return "Alta"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .datos: return "Pide a YouTube la versión más ligera. Gasta menos datos y arranca antes."
+            case .auto: return "YouTube elige según tu conexión."
+            case .alta: return "Pide la mejor versión disponible. Gasta más datos."
+            }
+        }
+    }
+
+    // Sonido
+    /// Fundido entre canciones de tu música (0 = sin fundido).
+    @Published var crossfade: Double { didSet { save(crossfade, "crossfade") } }
+    /// Bajar y subir el volumen suavemente al pausar y reanudar.
+    @Published var smoothPause: Bool { didSet { save(smoothPause, "smoothPause") } }
+
+    // YouTube
+    @Published var youtubeQuality: YouTubeQuality {
+        didSet { save(youtubeQuality.rawValue, "youtubeQuality"); YouTubePlayer.shared.applySettings() }
+    }
+    /// Sin pista de vídeo: iOS no corta la música al salir de la app o bloquear el móvil.
+    @Published var audioOnly: Bool { didSet { save(audioOnly, "audioOnly"); YouTubePlayer.shared.applySettings() } }
+    /// Al acabarse la cola, seguir con canciones parecidas.
+    @Published var autoRadio: Bool { didSet { save(autoRadio, "autoRadio") } }
+
+    // Reproducción
+    /// Al abrir la app, recuperar lo que sonaba (en pausa, en el mismo punto).
+    @Published var resumeOnLaunch: Bool { didSet { save(resumeOnLaunch, "resumeOnLaunch") } }
+    /// Pausar al desconectar auriculares o el coche (si no, sigue por el altavoz).
+    @Published var pauseOnDisconnect: Bool { didSet { save(pauseOnDisconnect, "pauseOnDisconnect") } }
+
+    // Conducción
+    /// Abrir el modo conducción al conectar el iPhone al coche (CarPlay).
+    @Published var drivingAutoOpen: Bool { didSet { save(drivingAutoOpen, "drivingAutoOpen") } }
+    /// En modo conducción la pantalla no se apaga.
+    @Published var drivingKeepAwake: Bool {
+        didSet { save(drivingKeepAwake, "drivingKeepAwake"); DrivingMode.shared.applyIdleTimer() }
+    }
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: "set." + key) as? Bool ?? fallback }
+        crossfade = min(max(defaults.object(forKey: "set.crossfade") as? Double ?? 0, 0), 12)
+        smoothPause = bool("smoothPause", true)
+        youtubeQuality = YouTubeQuality(rawValue: defaults.string(forKey: "set.youtubeQuality") ?? "") ?? .datos
+        audioOnly = bool("audioOnly", true)
+        autoRadio = bool("autoRadio", true)
+        resumeOnLaunch = bool("resumeOnLaunch", true)
+        pauseOnDisconnect = bool("pauseOnDisconnect", true)
+        drivingAutoOpen = bool("drivingAutoOpen", false)
+        drivingKeepAwake = bool("drivingKeepAwake", true)
+    }
+
+    private func save(_ value: Any, _ key: String) { defaults.set(value, forKey: "set." + key) }
+}

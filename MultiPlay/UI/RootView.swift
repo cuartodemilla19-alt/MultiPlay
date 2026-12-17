@@ -1,12 +1,13 @@
 import SwiftUI
 
-enum AppTab: String { case music, youtube }
+enum AppTab: String { case music, youtube, settings }
 
 struct RootView: View {
     @AppStorage("tab") private var tab: AppTab = .youtube
     @State private var showPlayer = false
     @ObservedObject private var activity = Activity.shared
     @ObservedObject private var youtube = YouTubePlayer.shared
+    @ObservedObject private var driving = DrivingMode.shared
 
     var body: some View {
         ZStack {
@@ -25,6 +26,9 @@ struct RootView: View {
                 .opacity(tab == .youtube ? 1 : 0)
                 .allowsHitTesting(tab == .youtube)
                 .accessibilityHidden(tab != .youtube)
+            if tab == .settings {
+                SettingsView()
+            }
         }
         .overlay(alignment: .top) { notice }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -45,6 +49,7 @@ struct RootView: View {
             }
             .presentationDragIndicator(.visible)
         }
+        .fullScreenCover(isPresented: $driving.isOn) { DrivingView() }
         .tint(Theme.cyan)
     }
 
@@ -75,6 +80,7 @@ struct TabBar: View {
         HStack {
             item(.youtube, title: "YouTube", icon: "play.rectangle.fill")
             item(.music, title: "Tu música", icon: "music.note")
+            item(.settings, title: "Ajustes", icon: "gearshape.fill")
         }
         .padding(.top, 6)
         .padding(.bottom, 2)

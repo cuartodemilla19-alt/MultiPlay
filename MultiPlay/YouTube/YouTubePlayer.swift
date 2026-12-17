@@ -50,6 +50,8 @@ final class YouTubePlayer: NSObject, ObservableObject {
     private var noticeWork: DispatchWorkItem?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var resumeAfterInterruption = false
+    /// Punto donde seguir lo recuperado al abrir la app.
+    private var resumeAt: Double?
 
     private override init() {
         let config = WKWebViewConfiguration()
@@ -120,6 +122,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
     func play(_ songs: [YouTubeSong], startAt start: Int = 0, radio: Bool = true) {
         guard songs.indices.contains(start) else { return }
         takeOver()
+        resumeAt = nil
         queue = songs
         unshuffled = songs
         shuffle = false
@@ -143,6 +146,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
     func jump(to position: Int) {
         guard queue.indices.contains(position) else { return }
         takeOver()
+        resumeAt = nil
         wantsPlay = true
         isBuffering = true
         markCommand()
@@ -198,7 +202,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
 
     /// Quedan pocas canciones: se añaden otras parecidas (la «radio» de YouTube Music).
     private func extendWithRadioIfNeeded(force: Bool = false, then: ((Bool) -> Void)? = nil) {
-        guard radioSeed != "-", let seed = current ?? queue.last,
+        guard AppSettings.shared.autoRadio, radioSeed != "-", let seed = current ?? queue.last,
               force || queue.count - index <= 3,
               !loadingRadio, radioSeed != seed.id else { then?(false); return }
         loadingRadio = true
@@ -231,7 +235,12 @@ final class YouTubePlayer: NSObject, ObservableObject {
         takeOver()
         wantsPlay = true
         markCommand()
-        if isReady {
+        if let at = resumeAt, isReady {
+            // Lo recuperado al abrir la app: empieza en el punto donde se quedó.
+            resumeAt = nil
+            send("setQueue", items(queue), -1)
+            send("playIndex", index, at)
+        } else if isReady {
             send("play")
         } else {
             bootPlayer()
@@ -318,6 +327,31 @@ final class YouTubePlayer: NSObject, ObservableObject {
             if !queue.isEmpty { send("setQueue", items(queue), index) }
         }
         send("setRepeat", repeatMode.name)
+        applySettings()
+    }
+
+    /// Pasa los ajustes (calidad, solo audio) al reproductor.
+    func applySettings() {
+        let settings = AppSettings.shared
+        send("setAudioOnly", settings.audioOnly)
+        send("setQuality", settings.youtubeQuality.rawValue)
+    }
+
+    /// Temporizador: parar al acabar la canción que suena.
+    func stopAfterCurrent(_ on: Bool) { send("setStopAfter", on) }
+
+    /// Recupera lo que sonaba al cerrar la app (en pausa; al pulsar play sigue en el mismo punto).
+    func restore(_ songs: [YouTubeSong], index position: Int, at seconds: Double) {
+        guard songs.indices.contains(position), current == nil else { return }
+        queue = songs
+        unshuffled = songs
+        index = position
+        elapsed = seconds
+        duration = songs[position].duration
+        resumeAt = seconds
+        wantsPlay = false
+        Activity.shared.source = .youtube
+        if isReady { send("setQueue", items(queue), index) }
     }
 
     fileprivate func received(_ body: Any) {
@@ -330,6 +364,12 @@ final class YouTubePlayer: NSObject, ObservableObject {
             bootPlayer()
         case "ready":
             isReady = true
+            applySettings()
+            if let at = resumeAt, wantsPlay {   // se pulsó play antes de estar listo
+                resumeAt = nil
+                send("setQueue", items(queue), -1)
+                send("playIndex", index, at)
+            }
             Log.add("Reproductor de YouTube listo")
         case "track":
             if let position = Self.number(message["index"]).map({ Int($0) }),
@@ -354,9 +394,21 @@ final class YouTubePlayer: NSObject, ObservableObject {
             let buffering = wantsPlay && !playing
             if buffering != isBuffering { isBuffering = buffering }
         case "userPause":
+            if pauseLooksLikeIOS() {
+                // Llegó antes que el aviso de «segundo plano»: no la pediste tú.
+                Log.add("Pausa de iOS al salir o bloquear: se reanuda")
+                wantsPlay = true
+                send("play")
+                return
+            }
             wantsPlay = false
             isPlaying = false
             isBuffering = false
+        case "sleepStop":
+            wantsPlay = false
+            isPlaying = false
+            isBuffering = false
+            SleepTimer.shared.finished()
         case "userPlay":
             wantsPlay = true
             takeOver()
@@ -405,7 +457,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
         case "ad":
             Log.add("Anuncio silenciado y saltado")
         case "autoResume":
-            Log.add("Reanudado tras la pausa de iOS")
+            Log.add("Reanudado tras la pausa de iOS (\(message["why"] as? String ?? "-"))")
         default:
             break
         }
@@ -472,22 +524,49 @@ final class YouTubePlayer: NSObject, ObservableObject {
 
     // MARK: - Pantalla bloqueada y segundo plano
 
+    /// ¿Sonaba YouTube justo al salir de la app o bloquear el móvil?
+    private var playingWhenLeft = false
+    private var leftAt = Date.distantPast
+    private var routeLostAt = Date.distantPast
+
     @objc private func willResignActive() {
+        noteLeaving()
         send("background", true)
+    }
+
+    private func noteLeaving() {
+        if Date().timeIntervalSince(leftAt) > 2 || !playingWhenLeft {
+            playingWhenLeft = (wantsPlay || isPlaying) && Activity.shared.source == .youtube
+        }
+        leftAt = Date()
+    }
+
+    /// iOS pausa a veces la reproducción al salir de la app o bloquear. ¿Esta pausa es de iOS?
+    /// (Las tuyas llegan por la app o la pantalla bloqueada; las de auriculares y llamadas, por su aviso.)
+    private func pauseLooksLikeIOS() -> Bool {
+        playingWhenLeft && Date().timeIntervalSince(leftAt) < 4 && !resumeAfterInterruption
+            && Date().timeIntervalSince(routeLostAt) > 2
+            && UIApplication.shared.applicationState != .active
     }
 
     /// iOS pausa los vídeos web al bloquear o salir de la app: player.js lo deshace al momento.
     /// Aquí, por si acaso, se reactiva el audio y se insiste unos segundos.
     @objc private func didEnterBackground() {
+        if Date().timeIntervalSince(leftAt) > 2 { noteLeaving() }
         send("background", true)
-        guard wantsPlay else { return }
-        AudioSessionSetup.reactivate()
+        guard wantsPlay || playingWhenLeft else { return }
+        if !wantsPlay {   // la pausa de iOS llegó antes que el aviso: no era tuya
+            Log.add("Pausa de iOS al salir de la app: se reanuda")
+            wantsPlay = true
+            send("play")
+        }
+        AudioSessionSetup.activate()   // modo «reproducción» (WebKit puede haberlo cambiado)
         if backgroundTask == .invalid {
             backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "prisma.youtube") { [weak self] in
                 self?.endBackgroundTask()
             }
         }
-        for delay in [0.6, 1.5, 3.0] {
+        for delay in [0.3, 1.0, 2.0, 3.5] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.wantsPlay else { return }
                 self.send("resume")
@@ -497,6 +576,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
     }
 
     @objc private func didBecomeActive() {
+        playingWhenLeft = false
         send("background", false)
         if wantsPlay, !isPlaying { send("resume") }
     }
@@ -528,13 +608,19 @@ final class YouTubePlayer: NSObject, ObservableObject {
         }
     }
 
-    /// Se desconectan los auriculares: pausa (y no sigue por el altavoz).
+    /// Se desconectan los auriculares o el coche: pausa (y no sigue por el altavoz), salvo que
+    /// en Ajustes se haya elegido seguir sonando.
     @objc private func routeChanged(_ note: Notification) {
         guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
               AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
         DispatchQueue.main.async {
-            guard self.wantsPlay else { return }
-            self.pause()
+            self.routeLostAt = Date()
+            guard self.wantsPlay, Activity.shared.source == .youtube else { return }
+            if AppSettings.shared.pauseOnDisconnect {
+                self.pause()
+            } else {
+                self.send("resume")
+            }
         }
     }
 }

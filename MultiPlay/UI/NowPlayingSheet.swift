@@ -9,6 +9,8 @@ struct NowPlayingSheet<P: PlayerControls>: View {
     @State private var showQueue = false
     @State private var showSound = false
     @ObservedObject private var sound = SoundSettings.shared
+    @ObservedObject private var timer = SleepTimer.shared
+    @Environment(\.dismiss) private var dismiss
 
     /// La canción de YouTube que suena (para favoritas).
     private var youtubeSong: YouTubeSong? { (player as? YouTubePlayer)?.current }
@@ -64,6 +66,21 @@ struct NowPlayingSheet<P: PlayerControls>: View {
                     .accessibilityLabel("Ecualizador")
                     .sheet(isPresented: $showSound) { EqualizerView(forYouTube: youtubeSong != nil) }
                     Spacer()
+                    sleepMenu
+                    Spacer()
+                    Button {
+                        Theme.tap()
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { DrivingMode.shared.isOn = true }
+                    } label: {
+                        Image(systemName: "car.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(Theme.secondary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(Pressable())
+                    .accessibilityLabel("Modo conducción")
+                    Spacer()
                     Button { Theme.tap(); showQueue = true } label: {
                         Image(systemName: "list.bullet")
                             .font(.system(size: 18, weight: .semibold))
@@ -83,6 +100,26 @@ struct NowPlayingSheet<P: PlayerControls>: View {
         .task(id: player.nowArtwork) { backdrop = await RemoteImages.shared.image(for: player.nowArtwork) }
         .sheet(isPresented: $showQueue) { QueueView(player: player) }
         .preferredColorScheme(.dark)
+    }
+
+    /// Temporizador de apagado.
+    private var sleepMenu: some View {
+        Menu {
+            if timer.isActive {
+                Text(timer.summary)
+                Button(role: .destructive) { timer.cancel() } label: { Label("Cancelar temporizador", systemImage: "xmark") }
+            }
+            Button { timer.startEndOfSong() } label: { Label("Al acabar la canción", systemImage: "music.note") }
+            ForEach(SleepTimer.choices.reversed(), id: \.self) { minutes in
+                Button("\(minutes) minutos") { timer.start(minutes: minutes) }
+            }
+        } label: {
+            Image(systemName: timer.isActive ? "moon.fill" : "moon")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(timer.isActive ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.secondary))
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("Temporizador")
     }
 
     private var background: some View {

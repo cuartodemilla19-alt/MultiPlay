@@ -10,9 +10,16 @@ struct PrismaApp: App {
     init() {
         AudioSessionSetup.activate()
         _ = SoundSettings.shared   // ecualizador listo antes de la primera canción
+        _ = AppSettings.shared
         _ = LocalPlayer.shared
         _ = YouTubePlayer.shared
-        LocalLibrary.shared.reload()
+        _ = DrivingMode.shared
+        let testing = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        LocalLibrary.shared.reload {
+            // «Seguir donde lo dejaste» (no durante las pruebas automáticas).
+            if !testing { DispatchQueue.main.async { PlaybackMemory.restoreIfWanted() } }
+        }
+        if !testing { PlaybackMemory.start() }
     }
 
     var body: some Scene {
@@ -28,7 +35,9 @@ enum AudioSessionSetup {
     static func activate() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .default, options: [])
+            if session.category != .playback || session.mode != .default || !session.categoryOptions.isEmpty {
+                try session.setCategory(.playback, mode: .default, options: [])
+            }
         } catch {
             Log.add("Sesión de audio: \(error.localizedDescription)")
         }

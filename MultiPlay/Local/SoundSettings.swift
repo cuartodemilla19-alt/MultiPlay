@@ -39,6 +39,12 @@ final class SoundSettings: ObservableObject {
     @Published private(set) var gains: [Float]
     @Published private(set) var preamp: Float
     @Published private(set) var presetName: String
+    /// Volumen uniforme: todas las canciones suenan a un nivel parecido.
+    @Published var normalize: Bool { didSet { changed() } }
+    /// Mono: lo mismo por los dos lados (un solo auricular, altavoz de un lado del coche).
+    @Published var mono: Bool { didSet { changed() } }
+    /// Balance izquierda (−1) / derecha (+1).
+    @Published var balance: Float { didSet { changed() } }
 
     private let defaults: UserDefaults
 
@@ -49,6 +55,9 @@ final class SoundSettings: ObservableObject {
         gains = saved.count == 10 ? saved : Array(repeating: 0, count: 10)
         preamp = (defaults.object(forKey: "eq.preamp") as? Double).map { Float($0) } ?? 0
         presetName = defaults.string(forKey: "eq.preset") ?? "Plano"
+        normalize = defaults.object(forKey: "eq.normalize") as? Bool ?? false
+        mono = defaults.bool(forKey: "eq.mono")
+        balance = (defaults.object(forKey: "eq.balance") as? Double).map { Float($0) } ?? 0
         push()
     }
 
@@ -83,10 +92,14 @@ final class SoundSettings: ObservableObject {
         defaults.set(gains.map { Double($0) }, forKey: "eq.gains")
         defaults.set(Double(preamp), forKey: "eq.preamp")
         defaults.set(presetName, forKey: "eq.preset")
+        defaults.set(normalize, forKey: "eq.normalize")
+        defaults.set(mono, forKey: "eq.mono")
+        defaults.set(Double(balance), forKey: "eq.balance")
     }
 
     /// Pasa los ajustes al hilo de audio (sin bloquearlo).
     private func push() {
-        DSPParams.shared.set(enabled: enabled, gains: gains, preamp: preamp, balance: 0, mono: false, limiter: true)
+        DSPParams.shared.set(enabled: enabled, gains: gains, preamp: preamp, balance: min(max(balance, -1), 1),
+                             mono: mono, limiter: true, normalize: normalize)
     }
 }

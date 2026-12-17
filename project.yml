@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "3.1"
-    CURRENT_PROJECT_VERSION: "14"
+    MARKETING_VERSION: "3.2"
+    CURRENT_PROJECT_VERSION: "15"
 
 schemes:
   MultiPlay:
@@ -59,6 +59,13 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    entitlements:
+      path: MultiPlay/MultiPlay.entitlements
+      properties:
+        # Listas de Prisma en la pantalla de CarPlay: solo con una cuenta de desarrollador de pago
+        # y el permiso de Apple. Con la firma gratuita no se incluye (Prisma suena igual en el coche
+        # y se controla desde «Ahora suena» y el volante).
+        com.apple.developer.carplay-audio: true
     info:
       path: MultiPlay/Info.plist
       properties:
@@ -72,6 +79,14 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Sigue sonando con la pantalla bloqueada o fuera de la app
         UIBackgroundModes: [audio]
+        # Escena de CarPlay (la del iPhone la gestiona SwiftUI)
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneClassName: CPTemplateApplicationScene
+                UISceneConfigurationName: CarPlay
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
         # Copiar música desde el ordenador y verla en la app Archivos
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
