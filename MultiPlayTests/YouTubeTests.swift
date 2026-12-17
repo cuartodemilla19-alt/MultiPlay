@@ -320,4 +320,46 @@ final class YouTubeLiveTests: XCTestCase {
         player.pause()
         XCTAssertTrue(spin(5) { !player.isPlaying }, "La pausa no funcionó")
     }
+
+    /// Control: ¿este simulador reproduce sonido en WebKit? (un tono generado en la página, sin internet).
+    /// Si no, que YouTube no suene aquí no dice nada del iPhone.
+    func testWebViewCanPlaySoundHere() throws {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 120, height: 80), configuration: config)
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first }.first
+        window?.addSubview(web)
+        defer { web.removeFromSuperview() }
+        web.loadHTMLString("<html><body><script>\(Self.toneScript)</script></body></html>",
+                           baseURL: URL(string: "https://localhost/"))
+        var info = "sin respuesta"
+        var position = 0.0
+        let played = spin(15) {
+            web.evaluateJavaScript(Self.toneProbe) { result, _ in
+                info = result as? String ?? "?"
+                position = Double(info.split(separator: "|").first ?? "") ?? 0
+            }
+            return position > 0.5
+        }
+        print("[T] Control: tono en WebKit suena=\(played) (t|listo|pausado|error = \(info))")
+        XCTAssertTrue(played, "Este simulador no reproduce sonido en WebKit: la prueba con YouTube real no es concluyente aquí")
+    }
+
+    private static let toneProbe = "window.__tone ? [__tone.currentTime.toFixed(2), __tone.readyState, __tone.paused, window.__toneErr || ''].join('|') : 'nada'"
+
+    /// Genera 3 s de tono (WAV) y lo reproduce.
+    private static let toneScript = """
+    (function () {
+      var rate = 8000, n = rate * 3, buf = new ArrayBuffer(44 + n * 2), d = new DataView(buf);
+      function s(o, t) { for (var i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)); }
+      s(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); s(8, 'WAVE'); s(12, 'fmt ');
+      d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+      d.setUint32(24, rate, true); d.setUint32(28, rate * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true);
+      s(36, 'data'); d.setUint32(40, n * 2, true);
+      for (var i = 0; i < n; i++) d.setInt16(44 + i * 2, Math.sin(i / rate * 2 * Math.PI * 440) * 4000, true);
+      window.__tone = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
+      window.__tone.play().catch(function (e) { window.__toneErr = String(e); });
+    })();
+    """
 }

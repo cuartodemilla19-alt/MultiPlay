@@ -296,6 +296,20 @@
     var shown = errorText();
     if (shown) out.push('aviso «' + shown + '»');
     if (adShowing()) out.push('anuncio');
+    try {
+      // Formato (blob = MSE/MMS, https = HLS) y si llegan datos del vídeo.
+      var src = (v && v.currentSrc) || '';
+      var kind = !src ? '-' : src.indexOf('blob:') === 0 ? 'MSE' : /m3u8|manifest/.test(src) ? 'HLS' : 'archivo';
+      if (kind === 'archivo') {
+        try { var q = new URL(src).searchParams; kind += ' itag ' + q.get('itag') + ' ' + (q.get('mime') || ''); } catch (e) {}
+      }
+      out.push('fuente ' + kind + ' (MSE ' + (window.MediaSource ? 'sí' : 'no') + ', MMS ' + (window.ManagedMediaSource ? 'sí' : 'no') + ')');
+      if (v && v.buffered && v.buffered.length) out.push('búfer hasta ' + v.buffered.end(v.buffered.length - 1).toFixed(1) + ' s');
+      var media = performance.getEntriesByType('resource').filter(function (e) { return /googlevideo|videoplayback/.test(e.name); });
+      var bytes = 0;
+      media.forEach(function (e) { bytes += e.transferSize || e.encodedBodySize || 0; });
+      out.push('peticiones de vídeo ' + media.length + ' (' + Math.round(bytes / 1024) + ' KB)');
+    } catch (e) {}
     return out.join(', ');
   }
 
