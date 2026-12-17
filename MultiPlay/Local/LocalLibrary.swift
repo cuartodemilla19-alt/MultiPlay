@@ -63,13 +63,13 @@ final class LocalLibrary: ObservableObject {
 
     func reload(completion: (() -> Void)? = nil) {
         isLoading = true
-        work.async {
+        Task.detached(priority: .userInitiated) {
             let start = CFAbsoluteTimeGetCurrent()
-            let files = Self.scanFiles()
+            let files = await Self.scanFiles()
             let access = MPMediaLibrary.authorizationStatus()
             let device = access == .authorized ? Self.scanDevice() : []
             Log.add(String(format: "Biblioteca: %d archivos, %d del iPhone (%.2f s)", files.count, device.count, CFAbsoluteTimeGetCurrent() - start))
-            DispatchQueue.main.async {
+            await MainActor.run {
                 self.imported = files
                 self.device = device
                 self.deviceAccess = access
@@ -79,30 +79,46 @@ final class LocalLibrary: ObservableObject {
         }
     }
 
-    private static func scanFiles() -> [Song] {
+    /// Archivos de audio en Documentos (incluidas subcarpetas), con su ruta relativa.
+    private static func audioFiles() -> [(url: URL, relative: String)] {
         let root = documents.resolvingSymlinksInPath()
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
                                                            options: [.skipsHiddenFiles]) else { return [] }
-        var songs: [Song] = []
-        for case let url as URL in walker where isAudio(url) {
+        var found: [(url: URL, relative: String)] = []
+        while let url = walker.nextObject() as? URL {
+            guard isAudio(url) else { continue }
             let full = url.resolvingSymlinksInPath().path
             let relative = full.hasPrefix(root.path) ? String(full.dropFirst(root.path.count + 1)) : url.lastPathComponent
-            songs.append(song(file: url, relative: relative))
+            found.append((url, relative))
+        }
+        return found
+    }
+
+    private static func scanFiles() async -> [Song] {
+        var songs: [Song] = []
+        for file in audioFiles() {
+            songs.append(await song(file: file.url, relative: file.relative))
         }
         return songs.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
-    static func song(file url: URL, relative: String) -> Song {
+    /// Lee título, artista y duración sin bloquear (las lecturas síncronas de AVFoundation pueden atascarse).
+    static func song(file url: URL, relative: String) async -> Song {
         let asset = AVURLAsset(url: url)
         var title = url.deletingPathExtension().lastPathComponent
         var artist = "Archivo"
-        for item in asset.commonMetadata {
-            if item.commonKey == .commonKeyTitle, let value = item.stringValue, !value.isEmpty { title = value }
-            if item.commonKey == .commonKeyArtist, let value = item.stringValue, !value.isEmpty { artist = value }
+        var seconds = 0.0
+        if let loaded = try? await asset.load(.commonMetadata, .duration) {
+            let (metadata, duration) = loaded
+            for item in metadata {
+                guard let key = item.commonKey, key == .commonKeyTitle || key == .commonKeyArtist,
+                      let value = try? await item.load(.stringValue), !value.isEmpty else { continue }
+                if key == .commonKeyTitle { title = value } else { artist = value }
+            }
+            let s = CMTimeGetSeconds(duration)
+            if s.isFinite { seconds = s }
         }
-        let seconds = CMTimeGetSeconds(asset.duration)
-        return Song(source: .file(relative), title: title, artist: artist,
-                    duration: seconds.isFinite ? seconds : 0, url: url)
+        return Song(source: .file(relative), title: title, artist: artist, duration: seconds, url: url)
     }
 
     private static func scanDevice() -> [Song] {
@@ -173,26 +189,32 @@ final class ArtworkLoader {
     func image(for song: Song?) async -> UIImage? {
         guard let song else { return nil }
         if let hit = cache.object(forKey: song.id as NSString) { return hit }
-        return await withCheckedContinuation { continuation in
-            work.async {
-                let image = Self.load(song)
-                if let image { self.cache.setObject(image, forKey: song.id as NSString) }
-                continuation.resume(returning: image)
-            }
-        }
-    }
-
-    private static func load(_ song: Song) -> UIImage? {
+        let image: UIImage?
         switch song.source {
         case .file:
-            guard let url = song.url else { return nil }
-            let item = AVURLAsset(url: url).commonMetadata.first { $0.commonKey == .commonKeyArtwork }
-            return item?.dataValue.flatMap { UIImage(data: $0) }
+            image = await Self.fileArtwork(song.url)
         case .library(let pid):
-            let query = MPMediaQuery.songs()
-            query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: pid),
-                                                              forProperty: MPMediaItemPropertyPersistentID))
-            return query.items?.first?.artwork?.image(at: CGSize(width: 600, height: 600))
+            image = await withCheckedContinuation { continuation in
+                work.async { continuation.resume(returning: Self.libraryArtwork(pid)) }
+            }
         }
+        if let image { cache.setObject(image, forKey: song.id as NSString) }
+        return image
+    }
+
+    private static func fileArtwork(_ url: URL?) async -> UIImage? {
+        guard let url else { return nil }
+        let asset = AVURLAsset(url: url)
+        guard let metadata = try? await asset.load(.commonMetadata),
+              let item = metadata.first(where: { $0.commonKey == .commonKeyArtwork }),
+              let data = try? await item.load(.dataValue) else { return nil }
+        return UIImage(data: data)
+    }
+
+    private static func libraryArtwork(_ pid: UInt64) -> UIImage? {
+        let query = MPMediaQuery.songs()
+        query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: pid),
+                                                          forProperty: MPMediaItemPropertyPersistentID))
+        return query.items?.first?.artwork?.image(at: CGSize(width: 600, height: 600))
     }
 }
