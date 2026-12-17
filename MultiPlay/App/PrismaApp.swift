@@ -27,9 +27,21 @@ enum AudioSessionSetup {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .default, options: [])
-            try session.setActive(true)
         } catch {
             Log.add("Sesión de audio: \(error.localizedDescription)")
+        }
+        reactivate()
+    }
+
+    /// Activar la sesión puede tardar (bloquea): nunca en el hilo principal, para que la app no se congele.
+    static func reactivate() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let start = CFAbsoluteTimeGetCurrent()
+            do { try AVAudioSession.sharedInstance().setActive(true) } catch {
+                Log.add("Activar audio: \(error.localizedDescription)")
+            }
+            let took = CFAbsoluteTimeGetCurrent() - start
+            if took > 0.3 { Log.add(String(format: "Activar audio tardó %.1f s", took)) }
         }
     }
 }
@@ -46,8 +58,22 @@ final class Log: ObservableObject {
 
     static func add(_ text: String) { shared.write(text) }
 
+    /// Ejecuta y apunta en el registro si algo tarda demasiado en el hilo principal.
+    @discardableResult
+    static func timed<T>(_ label: String, _ work: () throws -> T) rethrows -> T {
+        let start = CFAbsoluteTimeGetCurrent()
+        defer {
+            let took = CFAbsoluteTimeGetCurrent() - start
+            if took > 0.2 { add(String(format: "Lento: %@ %.2f s", label, took)) }
+        }
+        return try work()
+    }
+
     func write(_ text: String) {
         let line = "\(formatter.string(from: Date()))  \(text)"
+        #if DEBUG
+        print("[LOG] " + line)
+        #endif
         if Thread.isMainThread { append(line) } else { DispatchQueue.main.async { self.append(line) } }
     }
 

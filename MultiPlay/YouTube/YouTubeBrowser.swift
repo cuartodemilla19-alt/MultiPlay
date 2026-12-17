@@ -183,7 +183,7 @@ final class YouTubeBrowser: NSObject, ObservableObject {
     /// iOS pausa los vídeos web al bloquear o salir de la app: se reanuda enseguida (solo el audio sigue).
     @objc private func didEnterBackground() {
         guard playingWhenLeaving else { return }
-        try? AVAudioSession.sharedInstance().setActive(true)
+        AudioSessionSetup.reactivate()
         if backgroundTask == .invalid {
             backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "prisma.resume") { [weak self] in
                 self?.endBackgroundTask()
@@ -224,7 +224,7 @@ final class YouTubeBrowser: NSObject, ObservableObject {
             } else {
                 self.run("window.__prismaHold = false")
                 if options.contains(.shouldResume), self.resumeAfterInterruption, !self.userPaused {
-                    try? AVAudioSession.sharedInstance().setActive(true)
+                    AudioSessionSetup.reactivate()
                     self.run("window.__prisma && __prisma.resume()")
                 }
                 self.resumeAfterInterruption = false

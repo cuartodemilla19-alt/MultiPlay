@@ -64,9 +64,11 @@ final class LocalLibrary: ObservableObject {
     func reload(completion: (() -> Void)? = nil) {
         isLoading = true
         work.async {
+            let start = CFAbsoluteTimeGetCurrent()
             let files = Self.scanFiles()
             let access = MPMediaLibrary.authorizationStatus()
             let device = access == .authorized ? Self.scanDevice() : []
+            Log.add(String(format: "Biblioteca: %d archivos, %d del iPhone (%.2f s)", files.count, device.count, CFAbsoluteTimeGetCurrent() - start))
             DispatchQueue.main.async {
                 self.imported = files
                 self.device = device

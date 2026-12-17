@@ -108,10 +108,9 @@ final class LocalPlayer: NSObject, ObservableObject {
         if player.currentItem == nil { load(autoplay: false) }
         YouTubeBrowser.shared.pauseForOtherAudio()
         Activity.shared.source = .local
-        try? AVAudioSession.sharedInstance().setActive(true)
-        takeNowPlaying()
-        player.play()
-        updateNowPlaying()
+        Log.timed("pantalla bloqueada") { takeNowPlaying() }
+        Log.timed("play") { player.play() }
+        Log.timed("ahora suena") { updateNowPlaying() }
     }
 
     func pause() {
@@ -165,7 +164,7 @@ final class LocalPlayer: NSObject, ObservableObject {
             guard item.status == .failed else { return }
             DispatchQueue.main.async { self?.itemFailed(song, error: item.error) }
         }
-        player.replaceCurrentItem(with: item)
+        Log.timed("cargar canción") { player.replaceCurrentItem(with: item) }
         elapsed = 0
         duration = song.duration
         if autoplay { play() } else { updateNowPlaying() }
@@ -208,7 +207,7 @@ final class LocalPlayer: NSObject, ObservableObject {
                 self.resumeAfterInterruption = self.isPlaying && self.ownsNowPlaying
             } else {
                 if options.contains(.shouldResume) && self.resumeAfterInterruption {
-                    try? AVAudioSession.sharedInstance().setActive(true)
+                    AudioSessionSetup.reactivate()
                     self.player.play()
                 }
                 self.resumeAfterInterruption = false

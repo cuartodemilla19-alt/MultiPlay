@@ -7,7 +7,10 @@ func spin(_ timeout: TimeInterval, until condition: () -> Bool) -> Bool {
     let end = Date().addingTimeInterval(timeout)
     while Date() < end {
         if condition() { return true }
+        let before = Date()
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        let took = Date().timeIntervalSince(before)
+        if took > 1 { print(String(format: "[T] hilo principal bloqueado %.1f s", took)) }
     }
     return condition()
 }

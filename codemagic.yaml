@@ -31,7 +31,7 @@ workflows:
             -destination "id=$SIM_ID" -derivedDataPath build-tests \
             -only-testing:MultiPlayTests \
             CODE_SIGNING_ALLOWED=NO \
-            2>&1 | tee test.log | grep -E "Test Case.*failed|error:|Executed|TEST (SUCCEEDED|FAILED)" || true
+            2>&1 | tee test.log | grep -E "Test Case.*(failed|passed)|error:|Executed|\[T\]|\[LOG\]|TEST (SUCCEEDED|FAILED)" || true
           grep -q "TEST SUCCEEDED" test.log
       - name: Compilar (sin firma)
         script: |

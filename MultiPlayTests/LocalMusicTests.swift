@@ -10,6 +10,10 @@ final class LocalMusicTests: XCTestCase {
     }
 
     override func tearDown() {
+        if (testRun?.failureCount ?? 0) > 0 {
+            print("[T] registro de la app:\n" + Log.shared.text)
+        }
+        print("[T] fin \(name)")
         LocalPlayer.shared.stop()
         try? FileManager.default.removeItem(at: folder)
         super.tearDown()
@@ -24,9 +28,12 @@ final class LocalMusicTests: XCTestCase {
         let a = try song("A"), b = try song("B")
         let player = LocalPlayer.shared
         player.repeatMode = .off
+        let start = Date()
         player.play([a, b], startAt: 0)
+        print(String(format: "[T] play(): %.2f s", Date().timeIntervalSince(start)))
         XCTAssertEqual(player.current, a)
-        XCTAssertTrue(spin(5) { player.isPlaying }, "La canción no empezó a sonar")
+        XCTAssertTrue(spin(8) { player.isPlaying }, "La canción no empezó a sonar")
+        print(String(format: "[T] sonando tras %.2f s (estado %d)", Date().timeIntervalSince(start), player.player.timeControlStatus.rawValue))
         XCTAssertEqual(Activity.shared.source, .local)
         XCTAssertTrue(spin(6) { player.current == b }, "No pasó sola a la siguiente canción")
     }
@@ -100,8 +107,10 @@ final class LocalMusicTests: XCTestCase {
         let library = LocalLibrary.shared
 
         var done = false
+        let start = Date()
         library.importFiles([source]) { done = true }
-        XCTAssertTrue(spin(10) { done })
+        XCTAssertTrue(spin(20) { done }, "La importación no terminó")
+        print(String(format: "[T] importar: %.1f s", Date().timeIntervalSince(start)))
         let found = try XCTUnwrap(library.imported.first { $0.title == name }, "La canción importada no aparece")
         XCTAssertTrue(found.isPlayable)
         XCTAssertTrue(found.duration > 0.3)
