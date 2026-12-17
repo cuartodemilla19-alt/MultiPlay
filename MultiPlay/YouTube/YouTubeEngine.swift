@@ -82,7 +82,7 @@ final class YouTubeEngine: NSObject, ObservableObject {
     func start() {
         guard Self.isEnabled, !pageLoaded, !webView.isLoading else { return }
         DiagLog.shared.add("Motor rápido de YouTube: preparando el reproductor")
-        webView.loadHTMLString(Self.html, baseURL: URL(string: "https://www.youtube.com/"))
+        webView.loadHTMLString(Self.html, baseURL: URL(string: Self.appOrigin + "/"))
     }
 
     // MARK: - Canciones
@@ -398,17 +398,28 @@ private final class EngineMessageProxy: NSObject, WKScriptMessageHandler {
 // MARK: - La página del reproductor
 
 extension YouTubeEngine {
+    /// Identidad de la app ante YouTube: desde 2025 el reproductor integrado exige saber qué app lo usa
+    /// (cabecera Referer con el identificador de la app) y rechaza el resto con el error 152/153.
+    static var appOrigin: String {
+        let id = (Bundle.main.bundleIdentifier ?? "com.example.multiplay").lowercased()
+        let host = id.filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" }
+        return "https://\(host.isEmpty ? "com.example.multiplay" : host)"
+    }
+
     /// Página mínima: solo el reproductor oficial (IFrame Player API).
-    static let html = #"""
+    static var html: String { htmlTemplate.replacingOccurrences(of: "__ORIGIN__", with: appOrigin) }
+
+    private static let htmlTemplate = #"""
     <!doctype html><html><head>
     <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
     <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p,iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0}</style>
     </head><body><div id="p"></div>
     <script>
     var P = null, ready = false, pending = [], want = false, bg = false, interrupted = false;
     var cur = '', userPause = 0, q = null, meta = null, rate = 1;
     function post(m) { try { window.webkit.messageHandlers.eng.postMessage(m); } catch (e) {} }
-    function frameWin() { var f = document.querySelector('iframe'); try { return f ? f.contentWindow : null; } catch (e) { return null; } }
+    function frameWin() { var f = document.querySelector('iframe'); return f ? f.contentWindow : null; }
     function num(f) { try { var v = f(); return isFinite(v) ? v : 0; } catch (e) { return 0; } }
     function state() { return P && P.getPlayerState ? num(function () { return P.getPlayerState(); }) : -1; }
     function report(ev, s) {
@@ -416,15 +427,17 @@ extension YouTubeEngine {
       post({ ev: ev, id: cur, s: (s === undefined ? state() : s),
              t: num(function () { return P.getCurrentTime(); }), d: num(function () { return P.getDuration(); }) });
     }
+    // El reproductor de YouTube está en otro marco: la cola y los datos de la canción se le pasan por mensaje.
+    function sendToFrame() { var w = frameWin(); if (w) { try { w.postMessage({ mpApp: 1, q: q, meta: meta }, '*'); } catch (e) {} } }
 
     window.onYouTubeIframeAPIReady = function () {
       P = new YT.Player('p', {
         width: '100%', height: '100%', host: 'https://www.youtube.com',
         playerVars: { playsinline: 1, controls: 0, rel: 0, iv_load_policy: 3, fs: 0, disablekb: 1,
-                      autoplay: 1, enablejsapi: 1, origin: 'https://www.youtube.com' },
+                      autoplay: 1, enablejsapi: 1, origin: '__ORIGIN__', widget_referrer: '__ORIGIN__' },
         events: {
           onReady: function () {
-            ready = true; post({ ev: 'ready' }); claim();
+            ready = true; post({ ev: 'ready' }); sendToFrame();
             var list = pending; pending = []; list.forEach(function (fn) { try { fn(); } catch (e) {} });
           },
           onStateChange: function (e) { onState(e.data); },
@@ -436,6 +449,12 @@ extension YouTubeEngine {
     tag.src = 'https://www.youtube.com/iframe_api';
     document.head.appendChild(tag);
 
+    // El marco avisa cuando él mismo cambió de canción (pantalla bloqueada).
+    window.addEventListener('message', function (e) {
+      var d = e.data;
+      if (d && typeof d === 'object' && d.mpFrame === 'loaded' && d.id) { cur = d.id; want = true; q = { restart: true }; meta = d.meta || null; }
+    });
+
     function whenReady(fn) { if (ready) fn(); else pending.push(fn); }
 
     function mpLoad(id, t, play) {
@@ -443,18 +462,17 @@ extension YouTubeEngine {
       whenReady(function () {
         if (play) P.loadVideoById({ videoId: id, startSeconds: t }); else P.cueVideoById({ videoId: id, startSeconds: t });
         try { P.setPlaybackRate(rate); } catch (e) {}
-        claim();
       });
       return 'ok';
     }
     function mpCue(id, t) { if (want) return; cur = id; whenReady(function () { if (!want) P.cueVideoById({ videoId: id, startSeconds: t }); }); }
     function mpPlay() { want = true; whenReady(function () { try { if (P.isMuted()) P.unMute(); } catch (e) {} P.playVideo(); }); }
     function mpPause() { want = false; userPause = Date.now(); if (ready) P.pauseVideo(); }
-    function mpStop() { want = false; cur = ''; q = null; if (ready) P.pauseVideo(); }
+    function mpStop() { want = false; cur = ''; q = null; meta = null; sendToFrame(); if (ready) P.pauseVideo(); }
     function mpSeek(t) { whenReady(function () { P.seekTo(t, true); report('tick'); }); }
     function mpRate(r) { rate = r; if (ready) { try { P.setPlaybackRate(r); } catch (e) {} } }
-    function mpMeta(m) { meta = m; setMeta(); }
-    function mpQueue(x) { q = x; }
+    function mpMeta(m) { meta = m; sendToFrame(); }
+    function mpQueue(x) { q = x; sendToFrame(); }
     function mpBackground(on) { bg = !!on; }
     function mpInterrupted(on) { interrupted = !!on; }
     function mpResume() {
@@ -463,11 +481,11 @@ extension YouTubeEngine {
     }
 
     function onState(s) {
-      if (s === 1) { claim(); setMeta(); }
+      if (s === 1) sendToFrame();
       if (s === 0 && q && q.next && q.next.id && q.autoNext !== false) {
         // Fin de canción: la siguiente la pone el reproductor ya mismo (sin hueco, aunque la app duerma).
-        var it = q.next; q = { restart: false };
-        mpLoad(it.id, 0, true); meta = it.meta || null; setMeta();
+        var it = q.next; q = { restart: false }; meta = it.meta || null;
+        mpLoad(it.id, 0, true); sendToFrame();
         post({ ev: 'remote', action: 'nexttrack', handled: it.id, auto: true });
         return;
       }
@@ -478,68 +496,91 @@ extension YouTubeEngine {
       }
     }
     setInterval(function () { var s = state(); if (s === 1 || s === 3) report('tick', s); }, 500);
-    setInterval(function () { if (cur && state() !== 1) report('tick'); setMeta(); }, 3000);
-
-    // Pantalla bloqueada / CarPlay: los botones los atiende el reproductor aunque la app duerma.
-    function remoteTrack(forward) {
-      if (!forward && (q && q.restart || num(function () { return P.getCurrentTime(); }) > 4)) {
-        P.seekTo(0, true); post({ ev: 'remote', action: 'previoustrack', handled: 'restart' }); return;
-      }
-      var it = q && (forward ? q.next : q.prev);
-      if (it && it.id) {
-        q = { restart: true };
-        mpLoad(it.id, 0, true); meta = it.meta || null; setMeta();
-        post({ ev: 'remote', action: forward ? 'nexttrack' : 'previoustrack', handled: it.id });
-      } else {
-        post({ ev: 'remote', action: forward ? 'nexttrack' : 'previoustrack' });
-      }
-    }
-    var actions = {
-      play: function () { mpPlay(); post({ ev: 'remote', action: 'play' }); },
-      pause: function () { mpPause(); post({ ev: 'remote', action: 'pause' }); },
-      nexttrack: function () { remoteTrack(true); },
-      previoustrack: function () { remoteTrack(false); },
-      seekto: function (d) {
-        if (d && typeof d.seekTime === 'number') { P.seekTo(d.seekTime, true); post({ ev: 'remote', action: 'seekto', time: d.seekTime }); }
-      }
-    };
-    function claimIn(w) {
-      try {
-        var ms = w && w.navigator && w.navigator.mediaSession;
-        if (!ms || !ms.setActionHandler || ms.__mp) return;
-        ms.__mp = true;
-        var orig = ms.setActionHandler.bind(ms);
-        Object.keys(actions).forEach(function (a) { try { orig(a, actions[a]); } catch (e) {} });
-        ['seekforward', 'seekbackward'].forEach(function (a) { try { orig(a, null); } catch (e) {} });
-        ms.setActionHandler = function () {};
-      } catch (e) {}
-    }
-    function claim() { claimIn(window); claimIn(frameWin()); }
-    function setMeta() {
-      if (!meta) return;
-      [window, frameWin()].forEach(function (w) {
-        try {
-          if (!w || !w.MediaMetadata) return;
-          w.navigator.mediaSession.metadata = new w.MediaMetadata({
-            title: meta.title || '', artist: meta.artist || '', album: meta.album || '',
-            artwork: meta.artwork ? [{ src: meta.artwork, sizes: '512x512' }] : [] });
-        } catch (e) {}
-      });
-    }
+    setInterval(function () { if (cur && state() !== 1) report('tick'); }, 3000);
     </script></body></html>
     """#
 
-    /// Dentro del reproductor de YouTube (marco /embed): salta los anuncios.
+    /// Dentro del reproductor de YouTube (marco /embed): botones de la pantalla bloqueada y CarPlay
+    /// (atendidos aquí mismo, aunque la app duerma), título y carátula de la app, y salto de anuncios.
     static let frameScript = #"""
     (function () {
       if (window.top === window || location.pathname.indexOf('/embed') !== 0) return;
+      var q = null, meta = null, userPause = 0;
+      function post(m) { try { window.webkit.messageHandlers.eng.postMessage(m); } catch (e) {} }
+      function player() { return document.getElementById('movie_player'); }
+      function video() { return document.querySelector('video'); }
+      function now() { var v = video(); return v ? v.currentTime || 0 : 0; }
+
+      window.addEventListener('message', function (e) {
+        var d = e.data;
+        if (d && typeof d === 'object' && d.mpApp) { q = d.q || null; meta = d.meta || null; setMeta(); claim(); }
+      });
+
+      function setMeta() {
+        try {
+          if (!meta || !window.MediaMetadata) return;
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: meta.title || '', artist: meta.artist || '', album: meta.album || '',
+            artwork: meta.artwork ? [{ src: meta.artwork, sizes: '512x512' }] : [] });
+        } catch (e) {}
+      }
+
+      function loadHere(it) {
+        var p = player();
+        if (!p || !p.loadVideoById) return false;
+        p.loadVideoById({ videoId: it.id, startSeconds: 0 });
+        meta = it.meta || null; setMeta();
+        try { window.parent.postMessage({ mpFrame: 'loaded', id: it.id, meta: meta }, '*'); } catch (e) {}
+        return true;
+      }
+      function track(forward) {
+        if (!forward && ((q && q.restart) || now() > 4)) {
+          var p0 = player(); if (p0 && p0.seekTo) p0.seekTo(0, true); else if (video()) video().currentTime = 0;
+          post({ ev: 'remote', action: 'previoustrack', handled: 'restart' }); return;
+        }
+        var it = q && (forward ? q.next : q.prev);
+        if (it && it.id && loadHere(it)) {
+          q = { restart: true };
+          post({ ev: 'remote', action: forward ? 'nexttrack' : 'previoustrack', handled: it.id });
+        } else {
+          post({ ev: 'remote', action: forward ? 'nexttrack' : 'previoustrack' });
+        }
+      }
+      var actions = {
+        play: function () { var v = video(); if (v) { var r = v.play(); if (r && r.catch) r.catch(function () {}); } post({ ev: 'remote', action: 'play' }); },
+        pause: function () { userPause = Date.now(); var v = video(); if (v) v.pause(); post({ ev: 'remote', action: 'pause' }); },
+        nexttrack: function () { track(true); },
+        previoustrack: function () { track(false); },
+        seekto: function (d) {
+          if (!d || typeof d.seekTime !== 'number') return;
+          var p = player(); if (p && p.seekTo) p.seekTo(d.seekTime, true); else if (video()) video().currentTime = d.seekTime;
+          post({ ev: 'remote', action: 'seekto', time: d.seekTime });
+        }
+      };
+      var orig = null;
+      function claim() {
+        try {
+          var ms = navigator.mediaSession;
+          if (!ms || !ms.setActionHandler) return;
+          if (!orig) {
+            orig = ms.setActionHandler.bind(ms);
+            ms.setActionHandler = function () {};   // el reproductor de YouTube ya no los cambia
+          }
+          Object.keys(actions).forEach(function (a) { try { orig(a, actions[a]); } catch (e) {} });
+          ['seekforward', 'seekbackward'].forEach(function (a) { try { orig(a, null); } catch (e) {} });
+        } catch (e) {}
+      }
+      claim();
+      document.addEventListener('play', function () { claim(); setMeta(); }, true);
+
+      // Anuncios: se saltan.
       setInterval(function () {
         var p = document.querySelector('#movie_player, .html5-video-player');
         if (!p || !(p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) return;
         var b = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
         if (b) { b.click(); return; }
-        var v = document.querySelector('video');
-        if (v && isFinite(v.duration) && v.duration > 0) { v.currentTime = v.duration; }
+        var v = video();
+        if (v && isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration;
       }, 400);
     })();
     """#
