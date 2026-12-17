@@ -114,7 +114,7 @@ final class SearchPlaybackLiveTests: XCTestCase {
             if ok { sounded += 1 }
             log(String(format: "motor %d «%@»: %@ en %.1f s · motor: %@ · aviso: %@", i, item.title,
                        ok ? "SUENA" : "NO SONÓ", Date().timeIntervalSince(t0),
-                       YouTubeBackend.engineActive ? "sí" : "no (pasó a la web)", player.notice ?? "-"))
+                       YouTubeBackend.engineActive ? "sí (\(YouTubeEngine.shared.variant.label))" : "no (pasó a la web)", player.notice ?? "-") + " · YouTube dice: \(YouTubeEngine.shared.lastPlayerMessage)")
         }
         let probe: String = await withCheckedContinuation { cont in
             YouTubeEngine.shared.webView.evaluateJavaScript(

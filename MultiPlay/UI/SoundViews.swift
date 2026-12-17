@@ -459,6 +459,12 @@ struct SettingsView: View {
                 Section {
                     Toggle("Motor rápido", isOn: $fastEngine)
                         .onChange(of: fastEngine) { on in if on { YouTubeEngine.shared.start() } }
+                    NavigationLink {
+                        YouTubeCheckView()
+                    } label: {
+                        Label("Probar YouTube y limpiar caché", systemImage: "stethoscope")
+                    }
+                    .accessibilityIdentifier("youtubeCheckLink")
                 } header: {
                     Text("Reproducción de YouTube")
                 } footer: {

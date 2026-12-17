@@ -47,11 +47,11 @@ final class YouTubeEngine: NSObject, ObservableObject {
 
     /// Vídeos que no admiten el reproductor integrado: van directos a la web.
     private var webOnly: Set<String> {
-        didSet { UserDefaults.standard.set(Array(webOnly.suffix(400)), forKey: "youtubeWebOnly") }
+        didSet { UserDefaults.standard.set(Array(webOnly.suffix(400)), forKey: "youtubeWebOnly2") }
     }
 
     private override init() {
-        webOnly = Set(UserDefaults.standard.stringArray(forKey: "youtubeWebOnly") ?? [])
+        webOnly = Set(UserDefaults.standard.stringArray(forKey: "youtubeWebOnly2") ?? [])
         let ucc = WKUserContentController()
         let config = WKWebViewConfiguration()
         config.userContentController = ucc
@@ -78,20 +78,69 @@ final class YouTubeEngine: NSObject, ObservableObject {
 
     // MARK: - Arranque
 
+    /// Formas de presentarse ante YouTube. Si YouTube rechaza una (errores 152/153: "configuración del
+    /// reproductor"), el motor prueba la siguiente él solo y recuerda la que funciona.
+    enum Variant: Int, CaseIterable {
+        case appIdentity, youtubeHost, noCookie
+        var label: String {
+            switch self {
+            case .appIdentity: return "identidad de la app"
+            case .youtubeHost: return "como youtube.com"
+            case .noCookie: return "youtube-nocookie"
+            }
+        }
+    }
+    static let variantKey = "youtubeEngineVariant"
+    private(set) var variant: Variant = Variant(rawValue: UserDefaults.standard.integer(forKey: YouTubeEngine.variantKey)) ?? .appIdentity {
+        didSet { UserDefaults.standard.set(variant.rawValue, forKey: Self.variantKey) }
+    }
+    /// Variantes rechazadas en esta sesión; si fallan todas, el motor se aparta hasta reiniciar la app.
+    private var rejectedVariants: Set<Variant> = []
+    private(set) var unusable = false
+    /// Último mensaje que mostró el reproductor de YouTube (para el diagnóstico).
+    private(set) var lastPlayerMessage = ""
+
     /// Deja el reproductor abierto y listo (se llama al abrir la app).
     func start() {
-        guard Self.isEnabled, !pageLoaded, !webView.isLoading else { return }
-        DiagLog.shared.add("Motor rápido de YouTube: preparando el reproductor")
-        webView.loadHTMLString(Self.html, baseURL: URL(string: Self.appOrigin + "/"))
+        guard Self.isEnabled, !unusable, !pageLoaded, !webView.isLoading else { return }
+        DiagLog.shared.add("Motor rápido de YouTube: preparando el reproductor (\(variant.label))")
+        webView.loadHTMLString(Self.html(for: variant), baseURL: URL(string: Self.baseURL(for: variant)))
+    }
+
+    /// Vuelve a abrir el reproductor desde cero (otra variante, o tras limpiar la caché).
+    func reloadPage() {
+        pageLoaded = false
+        isReady = false
+        pendingScripts = []
+        lastQueueJSON = ""
+        webView.stopLoading()
+        guard Self.isEnabled, !unusable else { return }
+        DiagLog.shared.add("Motor rápido: se reabre el reproductor (\(variant.label))")
+        webView.loadHTMLString(Self.html(for: variant), baseURL: URL(string: Self.baseURL(for: variant)))
+    }
+
+    /// Tras "Limpiar caché de YouTube": todo vuelve a probarse desde el principio.
+    func resetAfterCacheClear() {
+        webOnly = []
+        rejectedVariants = []
+        unusable = false
+        variant = .appIdentity
+        lastPlayerMessage = ""
+        let current = item
+        stop()
+        reloadPage()
+        if let current, Player.shared.current?.id == current.id, Player.shared.wantsToPlay {
+            load(current, autoplay: true, startAt: lastTime)
+        }
     }
 
     // MARK: - Canciones
 
     /// Para las pruebas.
-    func forgetWebOnly() { webOnly = [] }
+    func forgetWebOnly() { webOnly = []; rejectedVariants = []; unusable = false; variant = .appIdentity }
 
     func canPlay(_ item: MediaItem) -> Bool {
-        Self.isEnabled && YouTubeSearch.isValidID(item.ref) && !webOnly.contains(item.ref)
+        Self.isEnabled && !unusable && YouTubeSearch.isValidID(item.ref) && !webOnly.contains(item.ref)
     }
 
     func load(_ item: MediaItem, autoplay: Bool, startAt: Double) {
@@ -227,8 +276,16 @@ final class YouTubeEngine: NSObject, ObservableObject {
                 isAudible = false
                 Player.shared.backendFailed(.youtube, id: item.id,
                                             message: "Ese vídeo no está disponible. Prueba con otra versión de la canción.")
-            default:   // 101, 150, 152, 153, 5…: no se deja en el reproductor integrado
+            case 101, 150:   // el dueño del vídeo no permite reproducirlo fuera de YouTube
                 fallBack(item, reason: "el vídeo no admite el reproductor integrado")
+            default:         // 152, 153, 5…: YouTube rechaza cómo se presenta el reproductor
+                tryNextVariant(item, code: code)
+            }
+        case "frameError":
+            let text = (body["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty, text != lastPlayerMessage {
+                lastPlayerMessage = text
+                DiagLog.shared.add("Motor rápido: el reproductor muestra «\(text.prefix(160))»")
             }
         default:
             break
@@ -266,15 +323,38 @@ final class YouTubeEngine: NSObject, ObservableObject {
     // MARK: - Si no arranca: a la web de siempre
 
     private func watchdog(_ item: MediaItem, gen: Int, resuming: Bool = false) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             guard let self, self.generation == gen, self.item?.id == item.id, self.awaitingStart else { return }
-            DiagLog.shared.add("Motor rápido: a los 3 s aún no suena, se insiste")
+            DiagLog.shared.add("Motor rápido: a los 2,5 s aún no suena, se insiste")
             self.run("mpPlay()")
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (isReady ? 8 : 14)) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (isReady ? 6 : 12)) { [weak self] in
             guard let self, self.generation == gen, self.item?.id == item.id, self.awaitingStart else { return }
-            self.fallBack(item, reason: "no empezó a sonar")
+            if !self.isReady {
+                // El reproductor ni siquiera abrió: no es culpa del vídeo, se prueba otra forma.
+                self.tryNextVariant(item, code: -1)
+            } else {
+                self.fallBack(item, reason: "no empezó a sonar")
+            }
         }
+    }
+
+    private func tryNextVariant(_ item: MediaItem, code: Int) {
+        rejectedVariants.insert(variant)
+        guard let next = Variant.allCases.first(where: { !rejectedVariants.contains($0) }) else {
+            DiagLog.shared.add("Motor rápido: YouTube rechazó todas las formas (error \(code)); se usa la web hasta reiniciar la app")
+            unusable = true
+            let at = lastTime
+            stop()
+            if Player.shared.current?.id == item.id { YouTubeController.shared.loadSong(item, autoplay: true, startAt: at) }
+            return
+        }
+        DiagLog.shared.add("Motor rápido: YouTube rechazó «\(variant.label)» (error \(code)); se prueba «\(next.label)»")
+        let at = lastTime
+        variant = next
+        stop()
+        reloadPage()
+        if Player.shared.current?.id == item.id { load(item, autoplay: true, startAt: at) }
     }
 
     private func fallBack(_ item: MediaItem, reason: String) {
@@ -407,7 +487,13 @@ extension YouTubeEngine {
     }
 
     /// Página mínima: solo el reproductor oficial (IFrame Player API).
-    static var html: String { htmlTemplate.replacingOccurrences(of: "__ORIGIN__", with: appOrigin) }
+    static func html(for v: Variant) -> String {
+        let origin = v == .youtubeHost ? "https://www.youtube.com" : appOrigin
+        let host = v == .noCookie ? "https://www.youtube-nocookie.com" : "https://www.youtube.com"
+        return htmlTemplate.replacingOccurrences(of: "__ORIGIN__", with: origin).replacingOccurrences(of: "__HOST__", with: host)
+    }
+
+    static func baseURL(for v: Variant) -> String { v == .youtubeHost ? "https://www.youtube.com/" : appOrigin + "/" }
 
     private static let htmlTemplate = #"""
     <!doctype html><html><head>
@@ -432,7 +518,7 @@ extension YouTubeEngine {
 
     window.onYouTubeIframeAPIReady = function () {
       P = new YT.Player('p', {
-        width: '100%', height: '100%', host: 'https://www.youtube.com',
+        width: '100%', height: '100%', host: '__HOST__',
         playerVars: { playsinline: 1, controls: 0, rel: 0, iv_load_policy: 3, fs: 0, disablekb: 1,
                       autoplay: 1, enablejsapi: 1, origin: '__ORIGIN__', widget_referrer: '__ORIGIN__' },
         events: {
@@ -572,6 +658,14 @@ extension YouTubeEngine {
       }
       claim();
       document.addEventListener('play', function () { claim(); setMeta(); }, true);
+
+      // Mensajes de error del reproductor ("vídeo no disponible", "inicia sesión"…): a la app, para el diagnóstico.
+      var lastErr = '';
+      setInterval(function () {
+        var e = document.querySelector('.ytp-error, .ytp-error-content-wrap');
+        var t = e && e.offsetParent !== null ? (e.innerText || '').replace(/\s+/g, ' ').trim() : '';
+        if (t && t !== lastErr) { lastErr = t; post({ ev: 'frameError', text: t }); }
+      }, 700);
 
       // Anuncios: se saltan.
       setInterval(function () {

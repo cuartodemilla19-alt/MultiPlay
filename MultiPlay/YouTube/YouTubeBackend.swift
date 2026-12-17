@@ -75,3 +75,26 @@ enum YouTubeBackend {
     /// Lo que se ve en modo Vídeo.
     static var surfaceWebView: WKWebView { engineActive ? engine.webView : page.webView }
 }
+
+extension YouTubeBackend {
+    /// Ajustes → Limpiar caché de YouTube: borra lo que YouTube y Google guardaron en la app
+    /// (cookies, caché, almacenamiento) y vuelve a preparar los dos reproductores desde cero.
+    static func clearCache(completion: @escaping () -> Void) {
+        DiagLog.shared.add("Limpiando la caché de YouTube")
+        URLCache.shared.removeAllCachedResponses()
+        let store = WKWebsiteDataStore.default()
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        let wanted = ["youtube", "google", "ytimg", "ggpht", "doubleclick", "multiplay", "prisma"]
+        store.fetchDataRecords(ofTypes: types) { records in
+            let mine = records.filter { r in wanted.contains { r.displayName.lowercased().contains($0) } }
+            store.removeData(ofTypes: types, for: mine) {
+                DispatchQueue.main.async {
+                    DiagLog.shared.add("Caché de YouTube limpia (\(mine.count) sitios)")
+                    YouTubeEngine.shared.resetAfterCacheClear()
+                    YouTubeController.shared.reload()
+                    completion()
+                }
+            }
+        }
+    }
+}

@@ -67,6 +67,22 @@ final class YouTubeEngineTests: XCTestCase {
         XCTAssertEqual(YouTubeController.shared.nativeID, a.ref)
     }
 
+    /// YouTube rechaza cómo se presenta el reproductor (152): se prueba otra forma sin salir del motor,
+    /// y solo si fallan todas se usa la web.
+    func testPlayerConfigRejected_triesOtherVariantsThenWeb() {
+        player.play([a], from: "Prueba")
+        XCTAssertEqual(engine.variant, .appIdentity)
+        engine.receive(["ev": "error", "id": a.ref, "code": 152])
+        XCTAssertTrue(YouTubeBackend.engineActive, "Sigue en el motor rápido")
+        XCTAssertEqual(engine.variant, .youtubeHost)
+        engine.receive(["ev": "error", "id": a.ref, "code": 152])
+        XCTAssertEqual(engine.variant, .noCookie)
+        engine.receive(["ev": "error", "id": a.ref, "code": 153])
+        XCTAssertFalse(YouTubeBackend.engineActive)
+        XCTAssertEqual(YouTubeController.shared.nativeID, a.ref, "Al final suena por la web")
+        XCTAssertFalse(player.isError)
+    }
+
     func testUnavailableVideo_showsError() {
         player.play([a], from: "Prueba")
         engine.receive(["ev": "error", "id": a.ref, "code": 100])
