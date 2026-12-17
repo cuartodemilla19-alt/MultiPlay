@@ -123,11 +123,30 @@ final class PlayerScriptTests: XCTestCase {
     func testPauseFromIOSBeforeTheAppNoticesIsUndone() {
         js("__prisma.playIndex(0, 0)")
         XCTAssertTrue(spin(5) { self.recorder.count("started") > 0 })
+        setRealVisibility("visible")   // la app a la vista (aquí la página de prueba no está en pantalla)
         spin(4.2) { false }
-        js("Object.defineProperty(Document.prototype, 'visibilityState', {configurable: true, get: function () { return 'hidden'; }})")
-        js("document.querySelector('video').pause()")
+        setRealVisibility("hidden")    // iOS la manda al fondo…
+        js("document.querySelector('video').pause()")   // …y pausa antes de que la app se entere
         XCTAssertTrue(spin(1.5) { !self.paused() }, "No volvió a sonar cuando iOS pausó antes del aviso")
         XCTAssertEqual(recorder.count("userPause"), 0, "La pausa de iOS se tomó como pausa tuya")
+    }
+
+    /// Móvil bloqueado desde hace rato (página oculta): pausar en la pantalla bloqueada se respeta.
+    func testPauseWhileLockedForAWhileIsRespected() {
+        js("__prisma.playIndex(0, 0)")
+        XCTAssertTrue(spin(5) { self.recorder.count("started") > 0 })
+        setRealVisibility("visible")
+        spin(1) { false }
+        setRealVisibility("hidden")
+        spin(6.5) { false }
+        js("document.querySelector('video').pause()")
+        spin(1.5) { false }
+        XCTAssertTrue(paused(), "Volvió a sonar después de pausar con el móvil bloqueado")
+        XCTAssertGreaterThan(recorder.count("userPause"), 0)
+    }
+
+    private func setRealVisibility(_ state: String) {
+        js("Object.defineProperty(Document.prototype, 'visibilityState', {configurable: true, get: function () { return '\(state)'; }})")
     }
 
     func testStopAfterCurrentSong() {

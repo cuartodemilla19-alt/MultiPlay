@@ -93,6 +93,10 @@
     } catch (e) { return 'visible'; }
   }
   var lastRealVisibility = realVisibility(), hiddenAt = 0;
+  // Última vez que la página estaba a la vista de verdad. Con el móvil ya bloqueado la página sigue
+  // oculta: una pausa entonces es tuya (pantalla bloqueada), no de iOS.
+  var lastVisibleAt = lastRealVisibility === 'visible' ? now() : 0;
+  setInterval(function () { if (realVisibility() === 'visible') lastVisibleAt = now(); }, 300);
   try {
     Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });
     Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function () { return false; } });
@@ -103,13 +107,16 @@
       e.stopImmediatePropagation();
       var state = realVisibility();
       if (state !== 'visible' && lastRealVisibility === 'visible') hiddenAt = now();
+      if (state === 'visible') lastVisibleAt = now();
       lastRealVisibility = state;
     }, true);
   });
 
   /** ¿iOS acaba de mandar la app al fondo o bloquear el móvil? */
   function leavingNow() {
-    return realVisibility() !== 'visible' || now() - hiddenAt < 6000 || (S.bg && now() - S.bgAt < 6000);
+    // Solo en los primeros segundos tras ocultarse: después, las pausas son tuyas.
+    var justHidden = realVisibility() !== 'visible' && lastVisibleAt > 0 && now() - lastVisibleAt < 6000;
+    return justHidden || now() - hiddenAt < 6000 || (S.bg && now() - S.bgAt < 6000);
   }
 
   // Solo audio: sin la pista de vídeo, iOS trata la canción como audio y no la corta al salir
