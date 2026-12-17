@@ -343,8 +343,13 @@ final class YouTubeController: NSObject, ObservableObject {
         guard s.isFinite else { return }
         DiagLog.shared.add(String(format: "Mover la canción a %.0f s", s))
         keepAwake(for: 15)
-        js("(function(){var p=document.getElementById('movie_player');if(p&&p.seekTo){p.seekTo(\(s),true);}" +
-           "else{var v=document.querySelector('video');if(v){v.currentTime=\(s);}}})();")
+        // Gana siempre la última orden: si un movimiento anterior termina después (p. ej. mover la barra
+        // y pulsar Anterior enseguida), al acabar se corrige a la posición pedida en último lugar.
+        js("(function(){window.__mpSeekTarget=\(s);var v=document.querySelector('video');" +
+           "if(v){v.addEventListener('seeked',function(){var tg=window.__mpSeekTarget;" +
+           "if(typeof tg==='number'&&Math.abs(v.currentTime-tg)>1.5){v.currentTime=tg;}},{once:true});}" +
+           "var p=document.getElementById('movie_player');if(p&&p.seekTo){p.seekTo(\(s),true);}" +
+           "else if(v){v.currentTime=\(s);}})();")
         verifySeek(to: s, id: nativeID)
     }
 
