@@ -85,6 +85,55 @@ final class SearchPlaybackLiveTests: XCTestCase {
         await expectAudible("siguiente", found[1])
     }
 
+    /// El botón «Iniciar sesión»: ¿Google deja entrar desde la app o la bloquea por ser un navegador integrado?
+    /// Solo mira la página (no escribe nada).
+    @MainActor
+    func test6_signInPageLoads() async throws {
+        youtube.openSignIn()
+        var last = ""
+        for s in [3, 6, 10, 15] {
+            try? await Task.sleep(nanoseconds: UInt64(s == 3 ? 3 : (s == 6 ? 3 : (s == 10 ? 4 : 5))) * 1_000_000_000)
+            last = await signInProbe()
+            log("inicio de sesión \(s)s | \(last)")
+        }
+        let shot = await snapshot()
+        if let shot {
+            let a = XCTAttachment(image: shot)
+            a.name = "inicio-de-sesion"
+            a.lifetime = .keepAlways
+            add(a)
+        }
+        let lower = last.lowercased()
+        let blocked = lower.contains("may not be secure") || lower.contains("no sea seguro") || lower.contains("no es seguro")
+            || lower.contains("disallowed_useragent") || lower.contains("couldn’t sign you in") || lower.contains("no se ha podido iniciar")
+        log(blocked ? "RESULTADO: GOOGLE BLOQUEA EL INICIO DE SESIÓN EN LA APP" : "RESULTADO: la página de inicio de sesión carga")
+        XCTAssertFalse(blocked, "Google bloquea el inicio de sesión dentro de la app")
+        XCTAssertTrue(last.contains("\"email\":true") || last.contains("youtube"), "No aparece el campo de correo")
+    }
+
+    @MainActor
+    private func signInProbe() async -> String {
+        let js = #"""
+        (function(){
+          var t = ((document.body && document.body.innerText) || '').replace(/\s+/g, ' ').slice(0, 300);
+          return JSON.stringify({ host: location.host, path: location.pathname, title: document.title,
+                                  email: !!document.querySelector('input[type=email]'), text: t });
+        })()
+        """#
+        return await withCheckedContinuation { cont in
+            youtube.webView.evaluateJavaScript(js) { value, error in
+                cont.resume(returning: (value as? String) ?? "error: \(error?.localizedDescription ?? "-")")
+            }
+        }
+    }
+
+    @MainActor
+    private func snapshot() async -> UIImage? {
+        await withCheckedContinuation { cont in
+            youtube.webView.takeSnapshot(with: nil) { image, _ in cont.resume(returning: image) }
+        }
+    }
+
     // MARK: - Ayudas
 
     private func log(_ s: String) { print("[LIVE] \(name): \(s)") }
