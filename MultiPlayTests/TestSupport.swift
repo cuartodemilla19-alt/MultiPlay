@@ -38,3 +38,43 @@ func makeTone(named name: String, seconds: Double, in folder: URL) throws -> URL
     try file.write(from: buffer)
     return url
 }
+
+/// Vigila el hilo principal: si se queda bloqueado más de 4 s, imprime en qué está atascado
+/// (su pila de llamadas), para saber exactamente qué congela la app.
+enum MainThreadWatchdog {
+    private static var started = false
+    private static var mainThread: pthread_t?
+    private static let frames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 128)
+
+    static func start() {
+        guard !started, Thread.isMainThread else { return }
+        started = true
+        mainThread = pthread_self()
+        signal(SIGUSR1) { _ in
+            let count = backtrace(MainThreadWatchdog.frames, 128)
+            backtrace_symbols_fd(MainThreadWatchdog.frames, count, STDOUT_FILENO)
+            let end = "[BT] fin de la pila\n"
+            _ = end.withCString { write(STDOUT_FILENO, $0, strlen($0)) }
+        }
+        let thread = Thread {
+            while true {
+                var answered = false
+                let lock = NSLock()
+                DispatchQueue.main.async { lock.lock(); answered = true; lock.unlock() }
+                Thread.sleep(forTimeInterval: 4)
+                lock.lock(); let ok = answered; lock.unlock()
+                guard !ok, let main = mainThread else { continue }
+                print("[BT] hilo principal bloqueado; su pila:")
+                fflush(stdout)
+                pthread_kill(main, SIGUSR1)
+                // Espera a que se desbloquee antes de volver a vigilar.
+                while true {
+                    Thread.sleep(forTimeInterval: 1)
+                    lock.lock(); let back = answered; lock.unlock()
+                    if back { break }
+                }
+            }
+        }
+        thread.start()
+    }
+}

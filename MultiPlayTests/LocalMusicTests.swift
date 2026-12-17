@@ -6,6 +6,7 @@ final class LocalMusicTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        MainThreadWatchdog.start()
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("prisma-tests-\(UUID().uuidString)")
     }
 

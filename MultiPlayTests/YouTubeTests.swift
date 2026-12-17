@@ -17,6 +17,7 @@ final class PageScriptTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        MainThreadWatchdog.start()
         let content = WKUserContentController()
         content.addUserScript(WKUserScript(source: PageScripts.atStart, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         recorder = Recorder()

@@ -32,6 +32,7 @@ workflows:
             -only-testing:MultiPlayTests \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee test.log | grep -E "Test Case.*(failed|passed)|error:|Executed|\[T\]|\[LOG\]|TEST (SUCCEEDED|FAILED)" || true
+          grep -A80 "\[BT\] hilo principal" test.log | head -400 || true
           grep -q "TEST SUCCEEDED" test.log
       - name: Compilar (sin firma)
         script: |

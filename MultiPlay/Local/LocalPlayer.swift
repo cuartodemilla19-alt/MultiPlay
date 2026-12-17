@@ -148,6 +148,7 @@ final class LocalPlayer: NSObject, ObservableObject {
     /// Para del todo y vacía la cola.
     func stop() {
         player.pause()
+        statusObservation = nil
         player.replaceCurrentItem(with: nil)
         queue = []
         original = []
@@ -171,7 +172,9 @@ final class LocalPlayer: NSObject, ObservableObject {
     }
 
     private func itemFailed(_ song: Song, error: Error?) {
-        Log.add("No se pudo reproducir «\(song.title)»: \(error?.localizedDescription ?? "-")")
+        let ns = error as NSError?
+        let cause = (ns?.userInfo[NSUnderlyingErrorKey] as? NSError).map { " ← \($0.domain) \($0.code)" } ?? ""
+        Log.add("No se pudo reproducir «\(song.title)»: \(ns?.domain ?? "-") \(ns?.code ?? 0)\(cause)")
         guard current == song else { return }
         if queue.count > 1 { next() } else { player.pause() }
     }
