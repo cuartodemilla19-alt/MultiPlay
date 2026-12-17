@@ -29,6 +29,8 @@ struct RootView: View {
             DispatchQueue.main.async {
                 WebViewParking.parkIfNeeded(YouTubeController.shared.webView)
                 WebViewParking.parkIfNeeded(SoundCloudPlayer.shared.webView)
+                WebViewParking.parkIfNeeded(YouTubeEngine.shared.webView)
+                YouTubeEngine.shared.start()   // el reproductor rápido queda listo desde el inicio
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                 Player.shared.warmUpAfterLaunch()

@@ -1,0 +1,546 @@
+import AVFoundation
+import UIKit
+import WebKit
+
+/// Motor rápido de YouTube (desde la 2.9).
+///
+/// Antes cada canción abría la web móvil completa de YouTube (recomendaciones, comentarios,
+/// imágenes…) y eso tardaba. Ahora la app tiene siempre listo un reproductor ligero: una página
+/// mínima con solo el reproductor oficial de YouTube para apps (IFrame Player API, el mismo que
+/// usa la librería de Google para iOS). Poner una canción es solo "carga este vídeo" en un
+/// reproductor que ya está abierto.
+///
+/// - La pantalla bloqueada y CarPlay se atienden dentro del reproductor (aunque la app duerma).
+/// - Al acabar una canción, el reproductor pone la siguiente de la cola él mismo (sin huecos).
+/// - Si un vídeo no permite este reproductor o YouTube pide iniciar sesión, la canción pasa a la
+///   web de siempre (`YouTubeController`) sin que se pierda.
+final class YouTubeEngine: NSObject, ObservableObject {
+    static let shared = YouTubeEngine()
+
+    /// Opción de Ajustes "Motor rápido de YouTube".
+    static let defaultsKey = "youtubeFastEngine"
+    /// Las pruebas antiguas usan la web de siempre; las del motor lo activan con esto.
+    static var forceEnabled: Bool?
+    static var isEnabled: Bool {
+        if let forced = forceEnabled { return forced }
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return false }
+        return UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? true
+    }
+
+    let webView: WKWebView
+    /// Canción que tiene ahora el motor (nil = el motor no está sonando nada de la app).
+    private(set) var item: MediaItem?
+    private(set) var isAudible = false
+    private(set) var isReady = false
+
+    private var pageLoaded = false
+    private var pendingScripts: [String] = []
+    private var requestedAt = Date()
+    private var awaitingStart = false
+    private var generation = 0
+    /// Canción que la propia página ya puso (pantalla bloqueada o fin de canción): la app solo la adopta.
+    private var adoptRef: String?
+    private var lastTime: Double = 0
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var wasPlayingBeforeBackground = false
+    private var lastQueueJSON = ""
+
+    /// Vídeos que no admiten el reproductor integrado: van directos a la web.
+    private var webOnly: Set<String> {
+        didSet { UserDefaults.standard.set(Array(webOnly.suffix(400)), forKey: "youtubeWebOnly") }
+    }
+
+    private override init() {
+        webOnly = Set(UserDefaults.standard.stringArray(forKey: "youtubeWebOnly") ?? [])
+        let ucc = WKUserContentController()
+        let config = WKWebViewConfiguration()
+        config.userContentController = ucc
+        config.allowsInlineMediaPlayback = true
+        config.allowsPictureInPictureMediaPlayback = false
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.allowsAirPlayForMediaPlayback = true
+        config.applicationNameForUserAgent = "Version/18.5 Mobile/15E148 Safari/604.1"
+        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 180), configuration: config)
+        super.init()
+        webView.isOpaque = false
+        webView.backgroundColor = .black
+        webView.scrollView.isScrollEnabled = false
+        webView.navigationDelegate = self
+        ucc.add(EngineMessageProxy(self), name: "eng")
+        // Dentro del reproductor de YouTube: saltar anuncios (igual que en la web).
+        ucc.addUserScript(WKUserScript(source: Self.frameScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
+
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(willResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        nc.addObserver(self, selector: #selector(didBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    // MARK: - Arranque
+
+    /// Deja el reproductor abierto y listo (se llama al abrir la app).
+    func start() {
+        guard Self.isEnabled, !pageLoaded, !webView.isLoading else { return }
+        DiagLog.shared.add("Motor rápido de YouTube: preparando el reproductor")
+        webView.loadHTMLString(Self.html, baseURL: URL(string: "https://www.youtube.com/"))
+    }
+
+    // MARK: - Canciones
+
+    /// Para las pruebas.
+    func forgetWebOnly() { webOnly = [] }
+
+    func canPlay(_ item: MediaItem) -> Bool {
+        Self.isEnabled && YouTubeSearch.isValidID(item.ref) && !webOnly.contains(item.ref)
+    }
+
+    func load(_ item: MediaItem, autoplay: Bool, startAt: Double) {
+        start()
+        // La página ya puso esta canción (Siguiente en la pantalla bloqueada, fin de canción): se adopta.
+        if adoptRef == item.ref {
+            adoptRef = nil
+            self.item = item
+            awaitingStart = false
+            syncQueue()
+            return
+        }
+        self.item = item
+        generation += 1
+        requestedAt = Date()
+        awaitingStart = autoplay
+        lastTime = startAt
+        isAudible = false
+        if autoplay { DiagLog.shared.add("Motor rápido: «\(item.title)»" + (isReady ? "" : " (reproductor aún preparándose)")) }
+        run("mpLoad(\(Self.jsString(item.ref)),\(max(0, Int(startAt))),\(autoplay))")
+        run("mpMeta(\(Self.json(Self.meta(item))))")
+        syncQueue()
+        if autoplay { watchdog(item, gen: generation) }
+    }
+
+    /// Deja la canción preparada (en pausa) para que el primer toque suene al instante.
+    func prewarm(videoID id: String, startAt: Double) {
+        start()
+        guard item == nil, Self.isEnabled, YouTubeSearch.isValidID(id), !webOnly.contains(id) else { return }
+        run("mpCue(\(Self.jsString(id)),\(max(0, Int(startAt))))")
+    }
+
+    func pause() {
+        awaitingStart = false
+        run("mpPause()")
+    }
+
+    func resume() {
+        guard let item else { return }
+        if !awaitingStart && !isAudible { requestedAt = Date() }
+        run("mpPlay()")
+        watchdog(item, gen: generation, resuming: true)
+    }
+
+    func seek(to t: Double) {
+        guard t.isFinite else { return }
+        lastTime = t
+        run("mpSeek(\(max(0, t)))")
+    }
+
+    func stop() {
+        guard item != nil else { return }
+        item = nil
+        adoptRef = nil
+        awaitingStart = false
+        isAudible = false
+        generation += 1
+        run("mpStop()")
+    }
+
+    func applyRate() {
+        run("mpRate(\(AudioEffects.shared.speed))")
+    }
+
+    func setInterrupted(_ on: Bool) { run("mpInterrupted(\(on))") }
+
+    func resumeIfStopped() {
+        guard item != nil else { return }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        run("mpResume()")
+    }
+
+    /// Siguiente y anterior para la pantalla bloqueada (y el fin de canción), por si la app duerme.
+    func syncQueue() {
+        guard let item, Player.shared.current?.ref == item.ref else { return }
+        let n = Player.shared.pageNeighbors
+        var q: [String: Any] = ["restart": n.restart, "autoNext": Player.shared.repeatMode != .one]
+        if let next = n.next { q["next"] = ["id": next.ref, "meta": Self.meta(next)] }
+        if let prev = n.prev { q["prev"] = ["id": prev.ref, "meta": Self.meta(prev)] }
+        let json = Self.json(q)
+        guard json != lastQueueJSON else { return }
+        lastQueueJSON = json
+        run("mpQueue(\(json))")
+    }
+
+    // MARK: - Lo que avisa el reproductor
+
+    func receive(_ body: [String: Any]) {
+        let ev = body["ev"] as? String ?? ""
+        let id = body["id"] as? String ?? ""
+        switch ev {
+        case "ready":
+            isReady = true
+            DiagLog.shared.add("Motor rápido listo")
+            lastQueueJSON = ""
+            syncQueue()
+            applyRate()
+        case "remote":
+            handleRemote(body)
+        case "state", "tick":
+            guard let item, id == item.ref else { return }
+            let s = body["s"] as? Int ?? -1
+            let t = body["t"] as? Double ?? 0
+            let d = body["d"] as? Double ?? 0
+            if t.isFinite { lastTime = t }
+            Player.shared.backendTime(.youtube, id: item.id, elapsed: t, duration: d)
+            switch s {
+            case 1:
+                if awaitingStart {
+                    DiagLog.shared.add(String(format: "Suena «%@» (tardó %.1f s, motor rápido)", item.title,
+                                              Date().timeIntervalSince(requestedAt)))
+                }
+                awaitingStart = false
+                isAudible = true
+                Player.shared.backendState(.youtube, id: item.id, playing: true, buffering: false)
+            case 0:
+                isAudible = false
+                if ev == "state" { Player.shared.backendFinished(.youtube, id: item.id) }
+            case 2:
+                isAudible = false
+                Player.shared.backendState(.youtube, id: item.id, playing: false, buffering: false)
+            default:   // -1 sin empezar, 3 cargando, 5 preparada
+                isAudible = false
+                Player.shared.backendState(.youtube, id: item.id, playing: false, buffering: awaitingStart)
+            }
+        case "error":
+            guard let item, id == item.ref else { return }
+            let code = body["code"] as? Int ?? 0
+            DiagLog.shared.add("Motor rápido: YouTube devolvió el error \(code) con «\(item.title)»")
+            switch code {
+            case 2, 100:
+                awaitingStart = false
+                isAudible = false
+                Player.shared.backendFailed(.youtube, id: item.id,
+                                            message: "Ese vídeo no está disponible. Prueba con otra versión de la canción.")
+            default:   // 101, 150, 152, 153, 5…: no se deja en el reproductor integrado
+                fallBack(item, reason: "el vídeo no admite el reproductor integrado")
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleRemote(_ body: [String: Any]) {
+        let action = body["action"] as? String ?? ""
+        let handled = body["handled"] as? String
+        DiagLog.shared.add("Motor rápido: \(action)" + (handled.map { " → \($0)" } ?? ""))
+        switch (action, handled) {
+        case ("play", _):
+            Player.shared.resume()
+        case ("pause", _):
+            Player.shared.pause()
+        case ("seekto", _), (_, "restart"?):
+            let t = handled == "restart" ? 0 : (body["time"] as? Double ?? 0)
+            Player.shared.notePageSeek(to: t)
+        case (_, let ref?) where YouTubeSearch.isValidID(ref):
+            // El reproductor ya cambió de canción: la cola de la app se pone al día y adopta la nueva.
+            adoptRef = ref
+            Player.shared.followPageTrack(ref: ref, forward: action == "nexttrack")
+            if adoptRef == ref { adoptRef = nil }
+        case ("nexttrack", _):
+            Player.shared.next()
+        case ("previoustrack", _):
+            Player.shared.previous()
+        case ("ended", _):
+            if let item { Player.shared.backendFinished(.youtube, id: item.id) }
+        default:
+            break
+        }
+    }
+
+    // MARK: - Si no arranca: a la web de siempre
+
+    private func watchdog(_ item: MediaItem, gen: Int, resuming: Bool = false) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.generation == gen, self.item?.id == item.id, self.awaitingStart else { return }
+            DiagLog.shared.add("Motor rápido: a los 3 s aún no suena, se insiste")
+            self.run("mpPlay()")
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (isReady ? 8 : 14)) { [weak self] in
+            guard let self, self.generation == gen, self.item?.id == item.id, self.awaitingStart else { return }
+            self.fallBack(item, reason: "no empezó a sonar")
+        }
+    }
+
+    private func fallBack(_ item: MediaItem, reason: String) {
+        DiagLog.shared.add("Motor rápido: «\(item.title)» \(reason); se usa la web de YouTube")
+        if YouTubeSearch.isValidID(item.ref) { webOnly.insert(item.ref) }
+        let at = lastTime
+        stop()
+        guard Player.shared.current?.id == item.id else { return }
+        YouTubeController.shared.loadSong(item, autoplay: true, startAt: at)
+    }
+
+    // MARK: - Segundo plano
+
+    var isInBackground: Bool { UIApplication.shared.applicationState == .background }
+
+    @objc private func willResignActive() {
+        wasPlayingBeforeBackground = item != nil && isAudible
+        run("mpBackground(true)")
+    }
+
+    @objc private func didBecomeActive() {
+        run("mpBackground(false)")
+        endBackgroundTask()
+    }
+
+    /// iOS pausa los vídeos web al salir de la app: el reproductor se reanuda él mismo y, por si acaso,
+    /// la app insiste unos segundos.
+    @objc private func didEnterBackground() {
+        guard wasPlayingBeforeBackground else { return }
+        endBackgroundTask()
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "PrismaEngineResume") { [weak self] in
+            self?.endBackgroundTask()
+        }
+        for delay in [0.1, 0.4, 0.9, 1.8, 3.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.wasPlayingBeforeBackground, self.item != nil else { return }
+                self.resumeIfStopped()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.endBackgroundTask() }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    // MARK: - Utilidades
+
+    private func run(_ js: String) {
+        guard pageLoaded else {
+            pendingScripts.append(js)
+            return
+        }
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private static func meta(_ item: MediaItem) -> [String: Any] {
+        ["title": item.title, "artist": item.artist, "album": item.album, "artwork": item.artwork]
+    }
+
+    private static func json(_ value: Any) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: value),
+              let s = String(data: data, encoding: .utf8) else { return "null" }
+        return s
+    }
+
+    private static func jsString(_ s: String) -> String { json([s]).dropFirst().dropLast().description }
+}
+
+extension YouTubeEngine: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageLoaded = true
+        let scripts = pendingScripts
+        pendingScripts = []
+        scripts.forEach { webView.evaluateJavaScript($0, completionHandler: nil) }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        DiagLog.shared.add("Motor rápido: no cargó (\(error.localizedDescription))")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        DiagLog.shared.add("Motor rápido: no cargó (\(error.localizedDescription))")
+    }
+
+    /// Enlaces dentro del reproductor (logo de YouTube, "ver en YouTube"): no salen del motor.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if navigationAction.targetFrame?.isMainFrame == true, navigationAction.navigationType == .linkActivated {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        DiagLog.shared.add("Motor rápido: el reproductor se cerró; se vuelve a abrir")
+        pageLoaded = false
+        isReady = false
+        lastQueueJSON = ""
+        let current = item
+        let at = lastTime
+        item = nil
+        start()
+        if let current, Player.shared.current?.id == current.id { load(current, autoplay: true, startAt: at) }
+    }
+}
+
+/// Evita el ciclo de retención WKUserContentController -> handler.
+private final class EngineMessageProxy: NSObject, WKScriptMessageHandler {
+    weak var engine: YouTubeEngine?
+    init(_ engine: YouTubeEngine) { self.engine = engine }
+    func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+        DispatchQueue.main.async { self.engine?.receive(body) }
+    }
+}
+
+// MARK: - La página del reproductor
+
+extension YouTubeEngine {
+    /// Página mínima: solo el reproductor oficial (IFrame Player API).
+    static let html = #"""
+    <!doctype html><html><head>
+    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+    <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p,iframe{position:absolute;left:0;top:0;width:100%;height:100%;border:0}</style>
+    </head><body><div id="p"></div>
+    <script>
+    var P = null, ready = false, pending = [], want = false, bg = false, interrupted = false;
+    var cur = '', userPause = 0, q = null, meta = null, rate = 1;
+    function post(m) { try { window.webkit.messageHandlers.eng.postMessage(m); } catch (e) {} }
+    function frameWin() { var f = document.querySelector('iframe'); try { return f ? f.contentWindow : null; } catch (e) { return null; } }
+    function num(f) { try { var v = f(); return isFinite(v) ? v : 0; } catch (e) { return 0; } }
+    function state() { return P && P.getPlayerState ? num(function () { return P.getPlayerState(); }) : -1; }
+    function report(ev, s) {
+      if (!P || !cur) return;
+      post({ ev: ev, id: cur, s: (s === undefined ? state() : s),
+             t: num(function () { return P.getCurrentTime(); }), d: num(function () { return P.getDuration(); }) });
+    }
+
+    window.onYouTubeIframeAPIReady = function () {
+      P = new YT.Player('p', {
+        width: '100%', height: '100%', host: 'https://www.youtube.com',
+        playerVars: { playsinline: 1, controls: 0, rel: 0, iv_load_policy: 3, fs: 0, disablekb: 1,
+                      autoplay: 1, enablejsapi: 1, origin: 'https://www.youtube.com' },
+        events: {
+          onReady: function () {
+            ready = true; post({ ev: 'ready' }); claim();
+            var list = pending; pending = []; list.forEach(function (fn) { try { fn(); } catch (e) {} });
+          },
+          onStateChange: function (e) { onState(e.data); },
+          onError: function (e) { post({ ev: 'error', id: cur, code: e.data }); }
+        }
+      });
+    };
+    var tag = document.createElement('script');
+    tag.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(tag);
+
+    function whenReady(fn) { if (ready) fn(); else pending.push(fn); }
+
+    function mpLoad(id, t, play) {
+      cur = id; want = !!play;
+      whenReady(function () {
+        if (play) P.loadVideoById({ videoId: id, startSeconds: t }); else P.cueVideoById({ videoId: id, startSeconds: t });
+        try { P.setPlaybackRate(rate); } catch (e) {}
+        claim();
+      });
+      return 'ok';
+    }
+    function mpCue(id, t) { if (want) return; cur = id; whenReady(function () { if (!want) P.cueVideoById({ videoId: id, startSeconds: t }); }); }
+    function mpPlay() { want = true; whenReady(function () { try { if (P.isMuted()) P.unMute(); } catch (e) {} P.playVideo(); }); }
+    function mpPause() { want = false; userPause = Date.now(); if (ready) P.pauseVideo(); }
+    function mpStop() { want = false; cur = ''; q = null; if (ready) P.pauseVideo(); }
+    function mpSeek(t) { whenReady(function () { P.seekTo(t, true); report('tick'); }); }
+    function mpRate(r) { rate = r; if (ready) { try { P.setPlaybackRate(r); } catch (e) {} } }
+    function mpMeta(m) { meta = m; setMeta(); }
+    function mpQueue(x) { q = x; }
+    function mpBackground(on) { bg = !!on; }
+    function mpInterrupted(on) { interrupted = !!on; }
+    function mpResume() {
+      if (!ready || !want || interrupted || Date.now() - userPause < 1500) return;
+      var s = state(); if (s === 2 || s === -1 || s === 5) P.playVideo();
+    }
+
+    function onState(s) {
+      if (s === 1) { claim(); setMeta(); }
+      if (s === 0 && q && q.next && q.next.id && q.autoNext !== false) {
+        // Fin de canción: la siguiente la pone el reproductor ya mismo (sin hueco, aunque la app duerma).
+        var it = q.next; q = { restart: false };
+        mpLoad(it.id, 0, true); meta = it.meta || null; setMeta();
+        post({ ev: 'remote', action: 'nexttrack', handled: it.id, auto: true });
+        return;
+      }
+      report('state', s);
+      // iOS pausa el vídeo al salir de la app o bloquear: se reanuda si nadie lo pausó.
+      if (s === 2 && want && !interrupted && Date.now() - userPause > 1500) {
+        setTimeout(function () { if (want && !interrupted && state() === 2) P.playVideo(); }, 60);
+      }
+    }
+    setInterval(function () { var s = state(); if (s === 1 || s === 3) report('tick', s); }, 500);
+    setInterval(function () { if (cur && state() !== 1) report('tick'); setMeta(); }, 3000);
+
+    // Pantalla bloqueada / CarPlay: los botones los atiende el reproductor aunque la app duerma.
+    function remoteTrack(forward) {
+      if (!forward && (q && q.restart || num(function () { return P.getCurrentTime(); }) > 4)) {
+        P.seekTo(0, true); post({ ev: 'remote', action: 'previoustrack', handled: 'restart' }); return;
+      }
+      var it = q && (forward ? q.next : q.prev);
+      if (it && it.id) {
+        q = { restart: true };
+        mpLoad(it.id, 0, true); meta = it.meta || null; setMeta();
+        post({ ev: 'remote', action: forward ? 'nexttrack' : 'previoustrack', handled: it.id });
+      } else {
+        post({ ev: 'remote', action: forward ? 'nexttrack' : 'previoustrack' });
+      }
+    }
+    var actions = {
+      play: function () { mpPlay(); post({ ev: 'remote', action: 'play' }); },
+      pause: function () { mpPause(); post({ ev: 'remote', action: 'pause' }); },
+      nexttrack: function () { remoteTrack(true); },
+      previoustrack: function () { remoteTrack(false); },
+      seekto: function (d) {
+        if (d && typeof d.seekTime === 'number') { P.seekTo(d.seekTime, true); post({ ev: 'remote', action: 'seekto', time: d.seekTime }); }
+      }
+    };
+    function claimIn(w) {
+      try {
+        var ms = w && w.navigator && w.navigator.mediaSession;
+        if (!ms || !ms.setActionHandler || ms.__mp) return;
+        ms.__mp = true;
+        var orig = ms.setActionHandler.bind(ms);
+        Object.keys(actions).forEach(function (a) { try { orig(a, actions[a]); } catch (e) {} });
+        ['seekforward', 'seekbackward'].forEach(function (a) { try { orig(a, null); } catch (e) {} });
+        ms.setActionHandler = function () {};
+      } catch (e) {}
+    }
+    function claim() { claimIn(window); claimIn(frameWin()); }
+    function setMeta() {
+      if (!meta) return;
+      [window, frameWin()].forEach(function (w) {
+        try {
+          if (!w || !w.MediaMetadata) return;
+          w.navigator.mediaSession.metadata = new w.MediaMetadata({
+            title: meta.title || '', artist: meta.artist || '', album: meta.album || '',
+            artwork: meta.artwork ? [{ src: meta.artwork, sizes: '512x512' }] : [] });
+        } catch (e) {}
+      });
+    }
+    </script></body></html>
+    """#
+
+    /// Dentro del reproductor de YouTube (marco /embed): salta los anuncios.
+    static let frameScript = #"""
+    (function () {
+      if (window.top === window || location.pathname.indexOf('/embed') !== 0) return;
+      setInterval(function () {
+        var p = document.querySelector('#movie_player, .html5-video-player');
+        if (!p || !(p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) return;
+        var b = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
+        if (b) { b.click(); return; }
+        var v = document.querySelector('video');
+        if (v && isFinite(v.duration) && v.duration > 0) { v.currentTime = v.duration; }
+      }, 400);
+    })();
+    """#
+}

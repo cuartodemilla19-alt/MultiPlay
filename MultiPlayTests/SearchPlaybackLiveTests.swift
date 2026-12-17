@@ -85,6 +85,48 @@ final class SearchPlaybackLiveTests: XCTestCase {
         await expectAudible("siguiente", found[1])
     }
 
+    /// Motor rápido con YouTube de verdad: cuánto tarda cada canción en sonar.
+    @MainActor
+    func test7_fastEngine() async throws {
+        YouTubeEngine.forceEnabled = true
+        defer {
+            player.pause()
+            YouTubeEngine.shared.stop()
+            YouTubeEngine.forceEnabled = nil
+        }
+        YouTubeEngine.shared.forgetWebOnly()
+        DiagLog.shared.clear()
+        YouTubeEngine.shared.start()
+        let found = try await results()
+        try await Task.sleep(nanoseconds: 6_000_000_000)   // como al abrir la app: el reproductor ya está listo
+        log("motor listo: \(YouTubeEngine.shared.isReady)")
+        var sounded = 0
+        for i in 0..<min(4, found.count) {
+            let item = found[i]
+            let t0 = Date()
+            player.play(found, startAt: i, from: "Motor")
+            var ok = false
+            for _ in 0..<64 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if !YouTubeBackend.engineActive { break }
+                if player.isPlaying, player.current?.id == item.id, player.elapsed > 0.3 { ok = true; break }
+            }
+            if ok { sounded += 1 }
+            log(String(format: "motor %d «%@»: %@ en %.1f s · motor: %@ · aviso: %@", i, item.title,
+                       ok ? "SUENA" : "NO SONÓ", Date().timeIntervalSince(t0),
+                       YouTubeBackend.engineActive ? "sí" : "no (pasó a la web)", player.notice ?? "-"))
+        }
+        let probe: String = await withCheckedContinuation { cont in
+            YouTubeEngine.shared.webView.evaluateJavaScript(
+                "(function(){var f=document.querySelector('iframe');var t='';try{t=f.contentDocument.body.innerText.replace(/\\s+/g,' ').slice(0,200);}catch(e){t='sin acceso: '+e;}return JSON.stringify({ready:ready,cur:cur,s:state(),frame:t});})()"
+            ) { v, e in cont.resume(returning: (v as? String) ?? "error \(e?.localizedDescription ?? "-")") }
+        }
+        log("reproductor: \(probe)")
+        log("registro:\n" + DiagLog.shared.lines.suffix(40).joined(separator: "\n"))
+        log("RESULTADO MOTOR: \(sounded) de \(min(4, found.count)) sonaron")
+        XCTAssertGreaterThan(sounded, 0, "El motor rápido no reprodujo nada")
+    }
+
     /// El botón «Iniciar sesión»: ¿Google deja entrar desde la app o la bloquea por ser un navegador integrado?
     /// Solo mira la página (no escribe nada).
     @MainActor

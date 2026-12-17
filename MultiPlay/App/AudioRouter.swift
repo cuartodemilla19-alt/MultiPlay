@@ -42,7 +42,7 @@ final class AudioRouter: ObservableObject {
         if engine != .spotify { try? AVAudioSession.sharedInstance().setActive(true) }
         guard engine != active else { return }
         active = engine   // primero, para que los demás no publiquen "Ahora suena" al pausarse
-        DispatchQueue.main.async { YouTubeController.shared.scheduleQueueSync() }
+        DispatchQueue.main.async { YouTubeBackend.syncQueue() }
         switch engine {
         case .player:
             YouTubeController.shared.pauseBrowserVideo()
@@ -201,7 +201,7 @@ final class AudioRouter: ObservableObject {
                 self.resumeAfterInterruption = self.wantsToPlay
                 self.interruptionToken += 1
                 let token = self.interruptionToken
-                YouTubeController.shared.setInterrupted(true)
+                YouTubeBackend.setInterrupted(true)
                 DiagLog.shared.add("Interrupción del audio: empieza (sonaba: \(self.resumeAfterInterruption))")
                 // Al salir de la app, iOS o la página web oculta pueden avisar de una "interrupción" que
                 // en realidad no para nada. Antes se pausaba todo y había un silencio hasta el aviso de fin.
@@ -211,8 +211,8 @@ final class AudioRouter: ObservableObject {
                     if self.resumeAfterInterruption && self.isAudible {
                         self.interruptionEnded = true
                         DiagLog.shared.add("La interrupción no paró el sonido: se sigue sin cortes")
-                        YouTubeController.shared.setInterrupted(false)
-                        YouTubeController.shared.resumeIfStopped()
+                        YouTubeBackend.setInterrupted(false)
+                        YouTubeBackend.resumeIfStopped()
                         return
                     }
                     self.isInterrupted = true
@@ -222,7 +222,7 @@ final class AudioRouter: ObservableObject {
             case .ended:
                 self.interruptionEnded = true
                 self.isInterrupted = false
-                YouTubeController.shared.setInterrupted(false)
+                YouTubeBackend.setInterrupted(false)
                 let opts = AVAudioSession.InterruptionOptions(rawValue: info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
                 let resume = self.resumeAfterInterruption
                 self.resumeAfterInterruption = false
@@ -230,7 +230,7 @@ final class AudioRouter: ObservableObject {
                 if opts.contains(.shouldResume) && resume {
                     try? AVAudioSession.sharedInstance().setActive(true)
                     if self.isAudible {
-                        YouTubeController.shared.resumeIfStopped()
+                        YouTubeBackend.resumeIfStopped()
                     } else {
                         self.play()
                     }
@@ -254,7 +254,7 @@ final class AudioRouter: ObservableObject {
         case .player:
             switch Player.shared.current?.kind.backend {
             case .native?: return NativeEngine.shared.isAudible
-            case .youtube?: return YouTubeController.shared.pageIsPlaying
+            case .youtube?: return YouTubeBackend.isAudible
             case .soundcloud?: return SoundCloudPlayer.shared.isAudible
             case nil: return false
             }

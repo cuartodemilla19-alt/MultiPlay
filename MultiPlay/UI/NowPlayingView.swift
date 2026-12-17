@@ -451,10 +451,13 @@ struct ModeSwitch: View {
 
 /// El reproductor de YouTube, mostrando solo el vídeo.
 private struct VideoSurface: View {
+    @EnvironmentObject private var player: Player   // cambia el vídeo mostrado si la canción pasa de motor
     @EnvironmentObject private var youtube: YouTubeController
 
     var body: some View {
-        WebViewHost(webView: youtube.webView, interactive: true)
+        let surface = YouTubeBackend.surfaceWebView
+        WebViewHost(webView: surface, interactive: true)
+            .id(ObjectIdentifier(surface))
             .background(Color.black)
             .onAppear { youtube.setVideoLayout(true) }
             .onDisappear { youtube.setVideoLayout(false) }

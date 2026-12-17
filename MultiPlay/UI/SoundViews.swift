@@ -426,6 +426,7 @@ struct SettingsView: View {
     @AppStorage("recentSearches") private var recentSearchesRaw = ""
     @State private var showEQ = false
     @AppStorage(NowPlayingAnchor.defaultsKey) private var lockScreenAnchor = false
+    @AppStorage(YouTubeEngine.defaultsKey) private var fastEngine = true
 
     var body: some View {
         NavigationStack {
@@ -454,6 +455,14 @@ struct SettingsView: View {
                     Text("Pantalla bloqueada")
                 } footer: {
                     Text("Con canciones de YouTube, iOS puede mostrar solo reproducir y pausa. Si no ves Siguiente, Anterior o la barra para avanzar, activa esta opción: la app mantiene un sonido silencioso para quedarse con los controles.")
+                }
+                Section {
+                    Toggle("Motor rápido", isOn: $fastEngine)
+                        .onChange(of: fastEngine) { on in if on { YouTubeEngine.shared.start() } }
+                } header: {
+                    Text("Reproducción de YouTube")
+                } footer: {
+                    Text("Las canciones suenan con un reproductor ligero que está siempre listo: empiezan mucho antes. Si un vídeo no lo admite, se usa la web de YouTube automáticamente. Apágalo solo si notas algún problema.")
                 }
                 Section("YouTube") {
                     Toggle("Bloquear anuncios", isOn: Binding(get: { youtube.blockerEnabled },

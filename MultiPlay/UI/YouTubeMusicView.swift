@@ -258,7 +258,7 @@ struct YouTubeMusicView: View {
                     Self.cache[q] = found
                     // Deja preparada la primera para que el primer toque suene al instante.
                     if let first = found.first, player.current?.kind != .youtube {
-                        YouTubeController.shared.prewarm(videoID: first.ref, startAt: 0)
+                        YouTubeBackend.prewarm(videoID: first.ref, startAt: 0)
                     }
                 }
             } catch {

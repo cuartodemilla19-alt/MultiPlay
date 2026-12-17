@@ -36,7 +36,7 @@ final class Player: ObservableObject {
     /// Siempre después: al arrancar, el reproductor restaura la sesión antes de existir del todo y
     /// llamar ahí a YouTubeController (que a su vez usa el reproductor) cerraba la app.
     private static func queueChangedForPage() {
-        DispatchQueue.main.async { YouTubeController.shared.scheduleQueueSync() }
+        DispatchQueue.main.async { YouTubeBackend.syncQueue() }
     }
     /// "Reproduciendo desde…"
     @Published private(set) var context = ""
@@ -234,7 +234,7 @@ final class Player: ObservableObject {
         }
         switch item.kind.backend {
         case .native: NativeEngine.shared.play()
-        case .youtube: YouTubeController.shared.resumeBackend()
+        case .youtube: YouTubeBackend.resume()
         case .soundcloud: SoundCloudPlayer.shared.play()
         }
         isPlaying = true
@@ -247,7 +247,7 @@ final class Player: ObservableObject {
         wantsToPlay = false
         switch item.kind.backend {
         case .native: NativeEngine.shared.pause()
-        case .youtube: YouTubeController.shared.pauseBackend()
+        case .youtube: YouTubeBackend.pause()
         case .soundcloud: SoundCloudPlayer.shared.pause()
         }
         isPlaying = false
@@ -319,7 +319,7 @@ final class Player: ObservableObject {
         if loadedID == item.id {
             switch item.kind.backend {
             case .native: NativeEngine.shared.seek(to: t)
-            case .youtube: YouTubeController.shared.seekBackend(to: t)
+            case .youtube: YouTubeBackend.seek(to: t)
             case .soundcloud: SoundCloudPlayer.shared.seek(to: t)
             }
         }
@@ -329,12 +329,13 @@ final class Player: ObservableObject {
 
     func applySpeed() {
         NativeEngine.shared.applyRate()
-        YouTubeController.shared.applyRate()
+        YouTubeBackend.applyRate()
         publishNowPlaying()
     }
 
     /// El usuario está viendo otro vídeo en la pestaña YouTube.
     func suspendForBrowser() {
+        YouTubeEngine.shared.stop()   // el vídeo de la pestaña YouTube pasa a sonar: el motor se calla
         guard let item = current else { return }
         wantsToPlay = false
         if item.kind == .youtube {
@@ -370,7 +371,7 @@ final class Player: ObservableObject {
     private func backendHasLoaded(_ item: MediaItem) -> Bool {
         switch item.kind.backend {
         case .native: return NativeEngine.shared.loadedID == item.id
-        case .youtube: return YouTubeController.shared.nativeID == item.ref
+        case .youtube: return YouTubeBackend.hasLoaded(item)
         case .soundcloud: return SoundCloudPlayer.shared.loadedID == item.id
         }
     }
@@ -395,11 +396,11 @@ final class Player: ObservableObject {
 
         let backend = item.kind.backend
         if backend != .native { NativeEngine.shared.stop() }
-        if backend != .youtube { YouTubeController.shared.stopBackend() }
+        if backend != .youtube { YouTubeBackend.stop() }
         if backend != .soundcloud { SoundCloudPlayer.shared.stop() }
         switch backend {
         case .native: NativeEngine.shared.load(item, autoplay: autoplay, startAt: start)
-        case .youtube: YouTubeController.shared.loadSong(item, autoplay: autoplay, startAt: start)
+        case .youtube: YouTubeBackend.load(item, autoplay: autoplay, startAt: start)
         case .soundcloud: SoundCloudPlayer.shared.load(item, autoplay: autoplay, startAt: start)
         }
         if autoplay { keepAliveInBackground() }
@@ -708,9 +709,9 @@ final class Player: ObservableObject {
     /// (en pausa y sin sonido) para que la primera reproducción sea inmediata.
     func warmUpAfterLaunch() {
         if let item = current, item.kind == .youtube {
-            YouTubeController.shared.prewarm(videoID: item.ref, startAt: elapsed)
+            YouTubeBackend.prewarm(videoID: item.ref, startAt: elapsed)
         } else if let recent = library.recent.first(where: { $0.kind == .youtube }) {
-            YouTubeController.shared.prewarm(videoID: recent.ref, startAt: 0)
+            YouTubeBackend.prewarm(videoID: recent.ref, startAt: 0)
         }
     }
 

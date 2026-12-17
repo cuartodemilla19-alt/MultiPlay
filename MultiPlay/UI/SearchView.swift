@@ -392,7 +392,7 @@ struct SearchView: View {
                 if found.isEmpty { errorText = "No hay resultados para «\(q)»." }
                 // Deja el reproductor de YouTube preparado para que el primer toque suene al instante.
                 if let first = found.first, player.current?.kind != .youtube {
-                    YouTubeController.shared.prewarm(videoID: first.ref, startAt: 0)
+                    YouTubeBackend.prewarm(videoID: first.ref, startAt: 0)
                 }
             case .videos:
                 let found = MediaItem.list(try await YouTubeSearch.videos(q))
