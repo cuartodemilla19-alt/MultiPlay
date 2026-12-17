@@ -278,6 +278,27 @@
     return el && el.offsetParent !== null ? (el.innerText || '').trim() : '';
   }
 
+  /** Por qué no suena (para el registro): estado del reproductor, del vídeo y respuesta de YouTube. */
+  function diag() {
+    var p = player(), v = vid(), out = [];
+    try { out.push('estado ' + p.getPlayerState()); } catch (e) { out.push('sin reproductor'); }
+    if (v) {
+      out.push('vídeo listo ' + v.readyState + ' red ' + v.networkState + (v.error ? ' error ' + v.error.code : '') +
+               (v.paused ? ' pausado' : ' en marcha') + ' t ' + (v.currentTime || 0).toFixed(1));
+    } else {
+      out.push('sin vídeo');
+    }
+    try {
+      var pr = p.getPlayerResponse ? p.getPlayerResponse() : null;
+      var ps = pr && pr.playabilityStatus;
+      out.push(ps ? 'YouTube ' + ps.status + (ps.reason ? ' (' + ps.reason + ')' : '') : 'YouTube sin respuesta');
+    } catch (e) {}
+    var shown = errorText();
+    if (shown) out.push('aviso «' + shown + '»');
+    if (adShowing()) out.push('anuncio');
+    return out.join(', ');
+  }
+
   setInterval(function () {
     readyNow();
     neutralizeAd();
@@ -315,7 +336,7 @@
     // Lleva demasiado sin empezar: la app decide (reintentar o saltar).
     if (S.want && !S.startedAt && !S.stallPosted && !ad && S.errorFor !== S.current && now() - S.loadAt > 12000) {
       S.stallPosted = true;
-      post({ ev: 'stall', id: S.current, state: state, reason: 'no empieza' });
+      post({ ev: 'stall', id: S.current, state: state, reason: 'no empieza', diag: diag() });
     }
 
     var key = [S.current, Math.floor(t), Math.round(d), playing, ad, state, S.want].join('|');
@@ -354,6 +375,7 @@
     background: function (on) { S.bg = !!on; S.bgAt = now(); },
     resume: function () { if (S.want) play(); },
     remote: function (action, arg) { if (remote[action]) remote[action](arg); },   // para las pruebas
+    report: function () { post({ ev: 'diag', id: S.current, text: diag() }); },
     status: function () {
       var p = player(), v = vid();
       return { current: S.current, index: S.index, want: S.want, ad: adShowing(), ready: apiReady(),

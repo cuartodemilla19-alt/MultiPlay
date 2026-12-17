@@ -7,6 +7,8 @@ struct NowPlayingSheet<P: PlayerControls>: View {
     @State private var scrub: Double?
     @State private var backdrop: UIImage?
     @State private var showQueue = false
+    @State private var showSound = false
+    @ObservedObject private var sound = SoundSettings.shared
 
     /// La canción de YouTube que suena (para favoritas).
     private var youtubeSong: YouTubeSong? { (player as? YouTubePlayer)?.current }
@@ -51,6 +53,16 @@ struct NowPlayingSheet<P: PlayerControls>: View {
                 scrubber.padding(.top, 22)
                 controls.padding(.top, 18)
                 HStack {
+                    Button { Theme.tap(); showSound = true } label: {
+                        Image(systemName: "slider.vertical.3")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(sound.enabled && youtubeSong == nil
+                                             ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.secondary))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(Pressable())
+                    .accessibilityLabel("Ecualizador")
+                    .sheet(isPresented: $showSound) { EqualizerView(forYouTube: youtubeSong != nil) }
                     Spacer()
                     Button { Theme.tap(); showQueue = true } label: {
                         Image(systemName: "list.bullet")

@@ -168,6 +168,7 @@ final class LocalPlayer: NSObject, ObservableObject {
     private func load(autoplay: Bool) {
         guard let song = current, let url = song.url else { return }
         let item = AVPlayerItem(url: url)
+        EQTap.attach(to: item)   // ecualizador (sin efecto mientras esté apagado)
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             guard item.status == .failed else { return }
             DispatchQueue.main.async { self?.itemFailed(song, error: item.error) }

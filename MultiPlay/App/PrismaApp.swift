@@ -9,6 +9,7 @@ import SwiftUI
 struct PrismaApp: App {
     init() {
         AudioSessionSetup.activate()
+        _ = SoundSettings.shared   // ecualizador listo antes de la primera canción
         _ = LocalPlayer.shared
         _ = YouTubePlayer.shared
         LocalLibrary.shared.reload()

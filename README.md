@@ -10,6 +10,7 @@ App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 - Sigue sonando con el móvil bloqueado y fuera de la app (modo de audio en segundo plano).
 - Controles en la pantalla bloqueada, el Centro de control y los auriculares.
 - Cola («A continuación»), aleatorio, repetir, favoritas y escuchado recientemente.
+- Ecualizador de 10 bandas con 17 estilos y preamplificador para tu música guardada (botón de ajustes en la pantalla de la canción).
 - Al poner una fuente se pausa la otra. Llamadas, Siri y auriculares desconectados se respetan.
 
 ## Código
@@ -19,6 +20,8 @@ MultiPlay/
   App/PrismaApp.swift          arranque, sesión de audio y registro
   Local/LocalLibrary.swift     canciones guardadas (archivos + app Música) y carátulas
   Local/LocalPlayer.swift      reproductor, cola, pantalla bloqueada
+  Local/EQTap.swift            ecualizador dentro del reproductor (filtros de 10 bandas)
+  Local/SoundSettings.swift    ajustes del ecualizador y estilos
   YouTube/YouTubeSearch.swift  búsqueda y radio (YouTube Music), recientes y favoritas
   YouTube/YouTubePlayer.swift  reproductor: cola, segundo plano, interrupciones
   YouTube/player.html          página con el reproductor integrado de YouTube

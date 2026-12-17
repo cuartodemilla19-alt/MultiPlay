@@ -392,6 +392,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
                 .compactMap { $0 }.joined(separator: ": "))
         case "stall":
             guard let id, id == current?.id else { return }
+            if let diag = message["diag"] as? String { Log.add("Diagnóstico: \(diag)") }
             if retried.insert(id).inserted {
                 Log.add("«\(current?.title ?? id)» no empieza: reiniciando el reproductor")
                 bootPlayer()
@@ -399,6 +400,8 @@ final class YouTubePlayer: NSObject, ObservableObject {
             } else {
                 fail(id, reason: "no empieza")
             }
+        case "diag":
+            Log.add("Diagnóstico: \(message["text"] as? String ?? "?")")
         case "ad":
             Log.add("Anuncio silenciado y saltado")
         case "autoResume":
@@ -439,6 +442,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
         guard let id = current?.id else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.wantsPlay, !self.isPlaying, self.current?.id == id else { return }
+            self.send("report")   // si el reproductor contesta, el registro dirá por qué no suena
             if self.retried.insert(id).inserted {
                 Log.add("Sin respuesta del reproductor: reiniciando")
                 self.bootPlayer()
