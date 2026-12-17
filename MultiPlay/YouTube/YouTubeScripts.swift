@@ -4,8 +4,9 @@ import Foundation
 enum YouTubeScripts {
 
     /// Indica a los scripts si el bloqueo de anuncios está activo e inicializa el contador.
-    static func flag(blocking: Bool, hold: Bool) -> String {
+    static func flag(blocking: Bool, hold: Bool, autostart: Bool = false) -> String {
         "window.__mpBlock = \(blocking ? "true" : "false"); window.__mpHold = \(hold ? "true" : "false");" +
+        " window.__mpAutoStart = \(autostart ? "true" : "false");" +
         " window.__mpStats = { pruned: 0, skipped: 0 }; window.__mpLastGesture = 0;"
     }
 
@@ -321,6 +322,31 @@ enum YouTubeScripts {
 
       function post(m) { try { window.webkit.messageHandlers.mp.postMessage(m); } catch (e) {} }
       function video() { return document.querySelector('video'); }
+
+      // Arranque rápido: la canción pedida en la app se pone en cuanto existe el vídeo,
+      // sin esperar a que termine de cargar toda la página (imágenes, recomendaciones…).
+      (function fastStart() {
+        if (!window.__mpAutoStart || window.__mpHold || location.pathname !== '/watch') return;
+        var t0 = Date.now(), sawVideo = false, tries = 0;
+        post({ stage: 'dom' });
+        var timer = setInterval(function () {
+          if (window.__mpHold || window.__mpWant === false || Date.now() - t0 > 20000) { clearInterval(timer); return; }
+          var v = video();
+          if (!v) return;
+          if (!sawVideo) { sawVideo = true; post({ stage: 'video' }); }
+          if (!v.paused && v.currentTime > 0.05) {
+            post({ stage: 'sonando', tries: tries });
+            clearInterval(timer);
+            return;
+          }
+          if (v.paused && !v.ended) {
+            tries++;
+            var p = document.getElementById('movie_player');
+            try { if (p && p.playVideo) p.playVideo(); } catch (e) {}
+            var r = v.play(); if (r && r.catch) r.catch(function () {});
+          }
+        }, 250);
+      })();
 
       var inAd = false;
       function handleAds() {

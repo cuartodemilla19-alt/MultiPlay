@@ -61,6 +61,8 @@ final class YouTubeController: NSObject, ObservableObject {
     private var awaitingStart = false
     private var holdActive = false
     private var scriptsHold = false
+    /// La página que se abre es una canción pedida en la app: se arranca en cuanto exista el vídeo.
+    private var scriptsAutostart = false
     private var requestedAt = Date.distantPast
     private var endedHandledFor: String?
     private var errorReported = false
@@ -198,10 +200,11 @@ final class YouTubeController: NSObject, ObservableObject {
         blockerActive = blockerEnabled && ruleList != nil
     }
 
-    private func installScripts(hold: Bool) {
+    private func installScripts(hold: Bool, autostart: Bool = false) {
         scriptsHold = hold
+        scriptsAutostart = autostart && !hold
         contentController.removeAllUserScripts()
-        contentController.addUserScript(WKUserScript(source: YouTubeScripts.flag(blocking: blockerEnabled, hold: hold),
+        contentController.addUserScript(WKUserScript(source: YouTubeScripts.flag(blocking: blockerEnabled, hold: hold, autostart: autostart && !hold),
                                                      injectionTime: .atDocumentStart, forMainFrameOnly: true))
         contentController.addUserScript(WKUserScript(source: YouTubeScripts.core,
                                                      injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -529,7 +532,7 @@ final class YouTubeController: NSObject, ObservableObject {
     func releaseHoldForUser() {
         // Las páginas que se abran desde ahora tampoco nacen "en espera" (antes, tras la precarga de
         // Buscar o de la pestaña Música, cada vídeo abierto en Explorar empezaba pausado y mudo).
-        if scriptsHold {
+        if scriptsHold || scriptsAutostart {
             DiagLog.shared.add("Explorar: se quita la espera de la precarga")
             installScripts(hold: false)
         }
@@ -552,7 +555,7 @@ final class YouTubeController: NSObject, ObservableObject {
         guard let url = URL(string: s) else { return }
         whenReady { [weak self] in
             guard let self else { return }
-            if self.scriptsHold != hold { self.installScripts(hold: hold) }
+            if self.scriptsHold != hold || self.scriptsAutostart == hold { self.installScripts(hold: hold, autostart: !hold) }
             self.autoplayUntil = hold ? .distantPast : Date().addingTimeInterval(25)
             if self.loadError != nil { self.loadError = nil }
             self.webEQPending = true
@@ -566,10 +569,10 @@ final class YouTubeController: NSObject, ObservableObject {
         // canción, p. ej. tras parar y volver a ponerla) ya no actúan.
         loadGeneration += 1
         let gen = loadGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             guard let self, self.loadGeneration == gen, self.nativeID == id, self.awaitingStart,
                   self.pageVideoID == id else { return }
-            DiagLog.shared.add("A los 4 s aún no suena: se insiste · \(self.debugSummary)")
+            DiagLog.shared.add("A los 2,5 s aún no suena: se insiste · \(self.debugSummary)")
             self.js(Self.releaseHold + Self.playScript)
         }
         // Con la pantalla bloqueada no se espera tanto: si la página no cambió de canción, se carga entera.
@@ -653,7 +656,7 @@ final class YouTubeController: NSObject, ObservableObject {
         holdActive = false
         whenReady { [weak self] in
             guard let self else { return }
-            if self.scriptsHold { self.installScripts(hold: false) }
+            if self.scriptsHold || self.scriptsAutostart { self.installScripts(hold: false) }
             if autoplay {
                 self.autoplayUntil = Date().addingTimeInterval(25)
                 AudioRouter.shared.activate(.browser)
@@ -748,6 +751,15 @@ final class YouTubeController: NSObject, ObservableObject {
     func receive(_ body: [String: Any]) {
         if let action = body["remote"] as? String {
             handleRemote(action, body: body)
+            return
+        }
+        // Tiempos de carga de la página (para el registro de diagnóstico).
+        if let stage = body["stage"] as? String {
+            if nativeID != nil {
+                let names = ["dom": "página lista", "video": "vídeo creado", "sonando": "arranca"]
+                DiagLog.shared.add(String(format: "Carga: %@ a los %.1f s", names[stage] ?? stage,
+                                          Date().timeIntervalSince(requestedAt)))
+            }
             return
         }
         // "Sin pausa" pero clavado en 0:00 sin datos no cuenta como sonando (aviso de YouTube, etc.).
