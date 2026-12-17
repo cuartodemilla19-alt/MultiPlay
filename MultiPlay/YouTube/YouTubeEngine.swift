@@ -97,6 +97,10 @@ final class YouTubeEngine: NSObject, ObservableObject {
     /// Variantes rechazadas en esta sesión; si fallan todas, el motor se aparta hasta reiniciar la app.
     private var rejectedVariants: Set<Variant> = []
     private(set) var unusable = false
+    /// Ya sonó algo con la variante actual: un error 150 entonces es del vídeo, no del reproductor.
+    private var proven = UserDefaults.standard.bool(forKey: "youtubeEngineProven") {
+        didSet { UserDefaults.standard.set(proven, forKey: "youtubeEngineProven") }
+    }
     /// Último mensaje que mostró el reproductor de YouTube (para el diagnóstico).
     private(set) var lastPlayerMessage = ""
 
@@ -123,6 +127,7 @@ final class YouTubeEngine: NSObject, ObservableObject {
     func resetAfterCacheClear() {
         webOnly = []
         rejectedVariants = []
+        proven = false
         unusable = false
         variant = .appIdentity
         lastPlayerMessage = ""
@@ -137,7 +142,7 @@ final class YouTubeEngine: NSObject, ObservableObject {
     // MARK: - Canciones
 
     /// Para las pruebas.
-    func forgetWebOnly() { webOnly = []; rejectedVariants = []; unusable = false; variant = .appIdentity }
+    func forgetWebOnly() { webOnly = []; rejectedVariants = []; unusable = false; variant = .appIdentity; proven = false }
 
     func canPlay(_ item: MediaItem) -> Bool {
         Self.isEnabled && !unusable && YouTubeSearch.isValidID(item.ref) && !webOnly.contains(item.ref)
@@ -249,6 +254,7 @@ final class YouTubeEngine: NSObject, ObservableObject {
             Player.shared.backendTime(.youtube, id: item.id, elapsed: t, duration: d)
             switch s {
             case 1:
+                if !proven { proven = true }
                 if awaitingStart {
                     DiagLog.shared.add(String(format: "Suena «%@» (tardó %.1f s, motor rápido)", item.title,
                                               Date().timeIntervalSince(requestedAt)))
@@ -276,9 +282,9 @@ final class YouTubeEngine: NSObject, ObservableObject {
                 isAudible = false
                 Player.shared.backendFailed(.youtube, id: item.id,
                                             message: "Ese vídeo no está disponible. Prueba con otra versión de la canción.")
-            case 101, 150:   // el dueño del vídeo no permite reproducirlo fuera de YouTube
+            case 101, 150 where proven:   // el motor ya funciona: es este vídeo el que no se deja
                 fallBack(item, reason: "el vídeo no admite el reproductor integrado")
-            default:         // 152, 153, 5…: YouTube rechaza cómo se presenta el reproductor
+            default:   // 150 sin nada que haya sonado aún, 152, 153, 5…: YouTube rechaza cómo se presenta el reproductor
                 tryNextVariant(item, code: code)
             }
         case "frameError":
@@ -352,6 +358,7 @@ final class YouTubeEngine: NSObject, ObservableObject {
         DiagLog.shared.add("Motor rápido: YouTube rechazó «\(variant.label)» (error \(code)); se prueba «\(next.label)»")
         let at = lastTime
         variant = next
+        proven = false
         stop()
         reloadPage()
         if Player.shared.current?.id == item.id { load(item, autoplay: true, startAt: at) }

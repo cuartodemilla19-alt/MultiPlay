@@ -57,6 +57,7 @@ final class YouTubeEngineTests: XCTestCase {
 
     func testEmbedNotAllowed_fallsBackToWeb() {
         player.play([a], from: "Prueba")
+        engine.receive(state(a, 1))   // el motor ya demostró que funciona
         engine.receive(["ev": "error", "id": a.ref, "code": 150])
         XCTAssertFalse(YouTubeBackend.engineActive)
         XCTAssertEqual(YouTubeController.shared.nativeID, a.ref, "Sigue sonando por la web de YouTube")
@@ -65,6 +66,14 @@ final class YouTubeEngineTests: XCTestCase {
         // La próxima vez va directa a la web.
         player.play([b, a], startAt: 1, from: "Prueba")
         XCTAssertEqual(YouTubeController.shared.nativeID, a.ref)
+    }
+
+    /// Sin nada sonado aún, el 150 también cuenta como rechazo del reproductor.
+    func testFirst150_triesAnotherVariant() {
+        player.play([a], from: "Prueba")
+        engine.receive(["ev": "error", "id": a.ref, "code": 150])
+        XCTAssertTrue(YouTubeBackend.engineActive)
+        XCTAssertEqual(engine.variant, .youtubeHost)
     }
 
     /// YouTube rechaza cómo se presenta el reproductor (152): se prueba otra forma sin salir del motor,
