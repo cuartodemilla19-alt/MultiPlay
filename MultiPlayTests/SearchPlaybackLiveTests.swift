@@ -108,7 +108,7 @@ final class SearchPlaybackLiveTests: XCTestCase {
             || lower.contains("disallowed_useragent") || lower.contains("couldn’t sign you in") || lower.contains("no se ha podido iniciar")
         log(blocked ? "RESULTADO: GOOGLE BLOQUEA EL INICIO DE SESIÓN EN LA APP" : "RESULTADO: la página de inicio de sesión carga")
         XCTAssertFalse(blocked, "Google bloquea el inicio de sesión dentro de la app")
-        XCTAssertTrue(last.contains("\"email\":true") || last.contains("youtube"), "No aparece el campo de correo")
+        XCTAssertTrue(last.contains("\"email\":true") || last.contains("Correo electrónico") || last.contains("Email or phone"), "No aparece el campo de correo")
     }
 
     @MainActor
