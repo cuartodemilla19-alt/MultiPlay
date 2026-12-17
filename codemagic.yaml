@@ -8,7 +8,7 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 45
     environment:
-      xcode: latest
+      xcode: 16.4   # la misma que en GitHub (con versiones más nuevas cambia la API del ecualizador)
     triggering:
       events:
         - push
