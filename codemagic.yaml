@@ -8,7 +8,7 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 45
     environment:
-      xcode: 16.4   # la misma que en GitHub (con versiones más nuevas cambia la API del ecualizador)
+      xcode: 16.4
     triggering:
       events:
         - push
@@ -21,7 +21,7 @@ workflows:
         script: |
           brew install xcodegen
           xcodegen
-      - name: Pruebas en el simulador (iPhone y CarPlay)
+      - name: Pruebas en el simulador
         script: |
           set -o pipefail
           SIM_ID=$(xcrun simctl list devices available | grep -E '^\s+iPhone' | head -1 | grep -oE '[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}')
@@ -30,8 +30,6 @@ workflows:
             -project MultiPlay.xcodeproj -scheme MultiPlay \
             -destination "id=$SIM_ID" -derivedDataPath build-tests \
             -only-testing:MultiPlayTests \
-            -skip-testing:MultiPlayTests/SearchPlaybackLiveTests \
-            -skip-testing:MultiPlayTests/YouTubePlaybackFlowTests \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee test.log | grep -E "Test Case.*failed|error:|Executed|TEST (SUCCEEDED|FAILED)" || true
           grep -q "TEST SUCCEEDED" test.log

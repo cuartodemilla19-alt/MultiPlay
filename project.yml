@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.10"
-    CURRENT_PROJECT_VERSION: "12"
+    MARKETING_VERSION: "3.0"
+    CURRENT_PROJECT_VERSION: "13"
 
 schemes:
   MultiPlay:
@@ -17,17 +17,16 @@ schemes:
       targets:
         MultiPlay: all
         MultiPlayTests: [test]
-        MultiPlayUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
-      targets: [MultiPlayTests, MultiPlayUITests]
+      targets: [MultiPlayTests]
     archive:
       config: Release
 
 targets:
-  # Pruebas automáticas (se ejecutan en el simulador de GitHub antes de crear el IPA).
+  # Pruebas automáticas (se ejecutan en el simulador antes de crear el IPA).
   MultiPlayTests:
     type: bundle.unit-test
     platform: iOS
@@ -40,20 +39,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.multiplay.tests
         GENERATE_INFOPLIST_FILE: YES
 
-  # Pantalla bloqueada real del simulador (diagnóstico, no bloquea el IPA).
-  MultiPlayUITests:
-    type: bundle.ui-testing
-    platform: iOS
-    sources:
-      - path: MultiPlayUITests
-    dependencies:
-      - target: MultiPlay
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.multiplay.uitests
-        GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: MultiPlay
-
   MultiPlay:
     type: application
     platform: iOS
@@ -61,18 +46,11 @@ targets:
       - path: MultiPlay
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.multiplay   # cámbialo por el tuyo
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.multiplay   # el mismo de siempre: se instala encima
         TARGETED_DEVICE_FAMILY: "1,2"   # iPhone y iPad
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        # DEVELOPMENT_TEAM: XXXXXXXXXX                    # tu Team ID de Apple Developer
-    entitlements:
-      path: MultiPlay/MultiPlay.entitlements
-      properties:
-        # Requiere aprobación de Apple para instalar en un iPhone real.
-        # En el simulador de CarPlay funciona sin aprobación.
-        com.apple.developer.carplay-audio: true
     info:
       path: MultiPlay/Info.plist
       properties:
@@ -83,28 +61,11 @@ targets:
           UIColorName: LaunchBackground
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        # iPad: todas las orientaciones (también en pantalla dividida)
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        # Reproducción en segundo plano
+        # Sigue sonando con la pantalla bloqueada o fuera de la app
         UIBackgroundModes: [audio]
-        # Permite copiar música desde el Finder/iTunes y verla en la app Archivos
+        # Copiar música desde el ordenador y verla en la app Archivos
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
-        # Acceso a la biblioteca de la app Música
+        # Canciones de la app Música
         NSAppleMusicUsageDescription: Prisma necesita acceso a tu biblioteca de Música para reproducir las canciones guardadas en el iPhone.
-        # Radios y enlaces de audio que solo existen en http://
-        NSAppTransportSecurity:
-          NSAllowsArbitraryLoadsForMedia: true
-        # Spotify
-        LSApplicationQueriesSchemes: [spotify]
-        CFBundleURLTypes:
-          - CFBundleURLName: com.example.multiplay
-            CFBundleURLSchemes: [multiplay]
-        # Escena de CarPlay (la escena del iPhone la gestiona SwiftUI)
-        UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: true
-          UISceneConfigurations:
-            CPTemplateApplicationSceneSessionRoleApplication:
-              - UISceneClassName: CPTemplateApplicationScene
-                UISceneConfigurationName: CarPlay
-                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate

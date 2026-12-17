@@ -1,197 +1,150 @@
 import SwiftUI
 
+enum AppTab { case music, youtube }
+
 struct RootView: View {
-    @EnvironmentObject private var app: AppState
+    @State private var tab: AppTab = .music
+    @State private var showPlayer = false
 
     var body: some View {
-        TabView(selection: $app.tab) {
-            HomeView()
-                .tabItem { Label("Inicio", systemImage: "circle.hexagongrid") }
-                .tag(AppState.Tab.home)
-            SearchView()
-                .tabItem { Label("Buscar", systemImage: "magnifyingglass") }
-                .tag(AppState.Tab.search)
-            LibraryView()
-                .tabItem { Label("Biblioteca", systemImage: "square.stack") }
-                .tag(AppState.Tab.library)
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            // Las dos pestañas siguen vivas: YouTube no se recarga ni se corta al cambiar.
+            MusicView(showPlayer: $showPlayer)
+                .opacity(tab == .music ? 1 : 0)
+                .allowsHitTesting(tab == .music)
+                .accessibilityHidden(tab != .music)
             YouTubeView()
-                .tabItem { Label("YouTube", systemImage: "play.rectangle") }
-                .tag(AppState.Tab.youtube)
+                .opacity(tab == .youtube ? 1 : 0)
+                .allowsHitTesting(tab == .youtube)
+                .accessibilityHidden(tab != .youtube)
         }
-        .tint(Theme.accent)
-        .preferredColorScheme(.dark)
-        .overlay(alignment: .bottom) {
-            ToastOverlay().padding(.bottom, 128)
-        }
-        .onAppear {
-            // Los reproductores web viven en la ventana desde el inicio
-            // para que puedan sonar aunque no se abra su pestaña.
-            DispatchQueue.main.async {
-                WebViewParking.parkIfNeeded(YouTubeController.shared.webView)
-                WebViewParking.parkIfNeeded(SoundCloudPlayer.shared.webView)
-                WebViewParking.parkIfNeeded(YouTubeEngine.shared.webView)
-                YouTubeEngine.shared.start()   // el reproductor rápido queda listo desde el inicio
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                MiniPlayer(tab: $tab, showPlayer: $showPlayer)
+                TabBar(tab: $tab)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                Player.shared.warmUpAfterLaunch()
-            }
+            .background(.ultraThinMaterial)
+            .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 0.5) }
         }
-        .fullScreenCover(isPresented: $app.showNowPlaying) {
-            NowPlayingView().appEnvironment()
+        .sheet(isPresented: $showPlayer) {
+            NowPlayingSheet()
+                .presentationDragIndicator(.visible)
         }
+        .tint(Theme.cyan)
     }
 }
 
-extension View {
-    /// Mini reproductor encima de la barra de pestañas.
-    func withMiniPlayer() -> some View {
-        safeAreaInset(edge: .bottom, spacing: 0) { MiniPlayerView() }
-    }
-
-    /// Todos los objetos compartidos (para hojas y pantallas presentadas).
-    func appEnvironment() -> some View {
-        self.environmentObject(AppState.shared)
-            .environmentObject(AudioRouter.shared)
-            .environmentObject(LibraryStore.shared)
-            .environmentObject(UserLibrary.shared)
-            .environmentObject(Player.shared)
-            .environmentObject(AudioEffects.shared)
-            .environmentObject(YouTubeController.shared)
-            .environmentObject(SpotifyController.shared)
-    }
-}
-
-/// Mini reproductor: carátula, título, salida de audio, Me gusta y play/pausa.
-/// El fondo toma el color de la carátula. Tócalo para abrir "Ahora suena";
-/// desliza a los lados para cambiar de canción.
-struct MiniPlayerView: View {
-    @EnvironmentObject private var app: AppState
-    @EnvironmentObject private var router: AudioRouter
-    @EnvironmentObject private var player: Player
-    @EnvironmentObject private var library: UserLibrary
-    @EnvironmentObject private var youtube: YouTubeController
-    @EnvironmentObject private var spotify: SpotifyController
-    @State private var dragX: CGFloat = 0
+struct TabBar: View {
+    @Binding var tab: AppTab
 
     var body: some View {
-        if let info = PlaybackInfo.current(router: router, player: player, youtube: youtube, spotify: spotify) {
-            card(info)
+        HStack {
+            item(.music, title: "Música", icon: "music.note")
+            item(.youtube, title: "YouTube", icon: "play.rectangle.fill")
         }
+        .padding(.top, 6)
+        .padding(.bottom, 2)
     }
 
-    private func card(_ info: PlaybackInfo) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                ArtworkView(image: info.artwork, placeholder: info.icon, cornerRadius: 9)
-                    .frame(width: 42, height: 42)
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(info.title)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    HStack(spacing: 4) {
-                        Image(systemName: info.icon)
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(info.color)
-                        Text(info.notice ?? info.subtitle).lineLimit(1)
-                    }
-                    .font(.system(size: 12))
-                    .foregroundStyle(info.isError ? Color.orange : Theme.secondaryText)
-                }
-                .offset(x: dragX)
-                Spacer(minLength: 6)
-                RoutePickerButton().frame(width: 32, height: 32)
-                if info.engine == .player, let item = info.item {
-                    let liked = library.isLiked(item)
-                    Button { library.toggleLike(item) } label: {
-                        Image(systemName: liked ? "heart.fill" : "heart")
-                            .font(.title3)
-                            .foregroundStyle(liked ? Theme.accent : Color.white)
-                            .frame(width: 34, height: 40)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button { router.togglePlayPause() } label: {
-                    Group {
-                        if info.engine == .player && player.isBuffering && !player.isPlaying && !player.isError {
-                            ProgressView().tint(Theme.accent)
-                        } else {
-                            Image(systemName: info.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.black.opacity(0.85))
-                                .frame(width: 34, height: 34)
-                                .background(Circle().fill(Color.white))
-                        }
-                    }
-                    .frame(width: 42, height: 42)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(info.isPlaying ? "Pausar" : "Reproducir")
-                .accessibilityIdentifier("miniPlayPause")
-                .accessibilityValue(info.engine == .player && player.isError ? "error"
-                                    : info.isPlaying ? "playing"
-                                    : (info.engine == .player && player.isBuffering ? "buffering" : "paused"))
+    private func item(_ value: AppTab, title: String, icon: String) -> some View {
+        let selected = tab == value
+        return Button {
+            guard tab != value else { return }
+            Theme.tap()
+            withAnimation(.easeOut(duration: 0.18)) { tab = value }
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 19, weight: .semibold))
+                Text(title).font(.caption2.weight(.medium))
             }
-            .padding(.leading, 8)
-            .padding(.trailing, 6)
-            .padding(.vertical, 8)
-            progressLine(info)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 2)
+            .frame(maxWidth: .infinity)
+            .foregroundStyle(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.tertiary))
+            .contentShape(Rectangle())
         }
-        .background {
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                LinearGradient(colors: [ArtworkPalette.color(for: info.artwork).opacity(0.55),
-                                        Theme.background.opacity(0.35)],
-                               startPoint: .leading, endPoint: .trailing)
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Lo que está sonando, siempre a mano encima de las pestañas.
+struct MiniPlayer: View {
+    @Binding var tab: AppTab
+    @Binding var showPlayer: Bool
+    @ObservedObject private var activity = Activity.shared
+    @ObservedObject private var local = LocalPlayer.shared
+    @ObservedObject private var youtube = YouTubeBrowser.shared
+
+    var body: some View {
+        Group {
+            if activity.source == .local, let song = local.current {
+                localBar(song)
+            } else if activity.source == .youtube, tab == .music, !youtube.title.isEmpty {
+                youtubeBar
             }
-            .environment(\.colorScheme, .dark)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.6))
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: activity.source)
+    }
+
+    private func localBar(_ song: Song) -> some View {
+        HStack(spacing: 12) {
+            Artwork(song: song, size: 42, radius: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(song.artist).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button { Theme.tap(); local.toggle() } label: {
+                Image(systemName: local.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 22)).frame(width: 40, height: 40)
+            }
+            .accessibilityLabel(local.isPlaying ? "Pausa" : "Reproducir")
+            Button { Theme.tap(); local.next() } label: {
+                Image(systemName: "forward.fill").font(.system(size: 18)).frame(width: 36, height: 40)
+            }
+            .accessibilityLabel("Siguiente")
+        }
+        .buttonStyle(Pressable())
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) { progress(local.duration > 0 ? local.elapsed / local.duration : 0) }
         .contentShape(Rectangle())
-        .onTapGesture { app.showNowPlaying = true }
-        .gesture(
-            DragGesture(minimumDistance: 25)
-                .onChanged { g in
-                    if abs(g.translation.width) > abs(g.translation.height) { dragX = g.translation.width * 0.4 }
-                }
-                .onEnded { g in
-                    if g.translation.width < -70 { router.next() } else if g.translation.width > 70 { router.previous() }
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragX = 0 }
-                }
-        )
-        .animation(.easeInOut(duration: 0.4), value: info.title)
+        .onTapGesture { showPlayer = true }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
-    @ViewBuilder
-    private func progressLine(_ info: PlaybackInfo) -> some View {
-        switch info.engine {
-        case .player:
-            if info.isLive {
-                ProgressLine(progress: 1, color: info.color.opacity(0.8))
-            } else {
-                LiveProgressLine(progress: player.progress)
+    private var youtubeBar: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surfaceStrong)
+                Image(systemName: "play.rectangle.fill").foregroundStyle(Theme.accent)
             }
-        case .browser:
-            LiveProgressLine(progress: youtube.browserProgress)
-        case .spotify:
-            ProgressLine(progress: 0)
+            .frame(width: 42, height: 42)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(youtube.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text("YouTube · sin anuncios").font(.caption).foregroundStyle(Theme.secondary)
+            }
+            Spacer(minLength: 8)
+            Button { Theme.tap(); youtube.toggle() } label: {
+                Image(systemName: youtube.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 22)).frame(width: 40, height: 40)
+            }
+            .accessibilityLabel(youtube.isPlaying ? "Pausa" : "Reproducir")
         }
+        .buttonStyle(Pressable())
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { tab = .youtube } }
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
-}
 
-/// Línea de progreso que se redibuja sola (sin redibujar el resto de la interfaz).
-struct LiveProgressLine: View {
-    @ObservedObject var progress: PlaybackProgress
-
-    var body: some View {
-        ProgressLine(progress: progress.duration > 0 ? progress.elapsed / progress.duration : 0)
+    private func progress(_ value: Double) -> some View {
+        GeometryReader { geo in
+            Capsule().fill(Theme.accent)
+                .frame(width: geo.size.width * min(max(value, 0), 1), height: 2)
+        }
+        .frame(height: 2)
+        .padding(.horizontal, 14)
     }
 }

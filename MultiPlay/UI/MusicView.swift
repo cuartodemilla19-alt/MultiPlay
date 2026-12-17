@@ -1,0 +1,163 @@
+import MediaPlayer
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct MusicView: View {
+    @Binding var showPlayer: Bool
+    @ObservedObject private var library = LocalLibrary.shared
+    @ObservedObject private var player = LocalPlayer.shared
+    @State private var query = ""
+    @State private var importing = false
+
+    private var songs: [Song] {
+        let all = library.songs
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return all }
+        return all.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.artist.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        let list = songs
+        List {
+            header(count: list.count)
+                .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                .plainRow()
+
+            if library.deviceAccess == .notDetermined {
+                deviceCard.plainRow()
+                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 8, trailing: 20))
+            }
+
+            if library.songs.isEmpty && !library.isLoading {
+                emptyState.plainRow()
+            }
+
+            ForEach(Array(list.enumerated()), id: \.element.id) { position, song in
+                SongRow(song: song, isCurrent: player.current == song, isPlaying: player.isPlaying)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard song.isPlayable else { return }
+                        Theme.tap()
+                        if player.current == song { showPlayer = true } else { player.play(list, startAt: position) }
+                    }
+                    .listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 5, trailing: 16))
+                    .plainRow()
+                    .swipeActions(edge: .trailing) {
+                        if song.isImported {
+                            Button(role: .destructive) { library.delete(song) } label: { Label("Borrar", systemImage: "trash") }
+                        }
+                    }
+            }
+
+            Color.clear.frame(height: 12).plainRow()
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.immediately)
+        .refreshable { await withCheckedContinuation { c in library.reload { c.resume() } } }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { library.importFiles(urls) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            library.reload()   // por si se copiaron canciones desde el ordenador o la app Archivos
+        }
+    }
+
+    private func header(count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Música").font(.system(size: 34, weight: .bold, design: .rounded))
+                Spacer()
+                if library.isLoading { ProgressView().tint(Theme.secondary) }
+                Button { importing = true } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 36, height: 36)
+                        .background(Theme.surfaceStrong, in: Circle())
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Importar canciones")
+            }
+            if !library.songs.isEmpty {
+                SearchField(placeholder: "Buscar en tu música", text: $query)
+                HStack(spacing: 10) {
+                    PillButton(title: "Reproducir", icon: "play.fill", filled: true) {
+                        player.play(songs, startAt: 0)
+                    }
+                    PillButton(title: "Aleatorio", icon: "shuffle") {
+                        player.play(songs, startAt: Int.random(in: 0..<max(songs.count, 1)), shuffled: true)
+                    }
+                }
+                Text(count == 1 ? "1 canción" : "\(count) canciones")
+                    .font(.footnote).foregroundStyle(Theme.tertiary)
+            }
+        }
+    }
+
+    private var deviceCard: some View {
+        Button { library.requestDeviceAccess() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "iphone").font(.title3).foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Añadir la música del iPhone").font(.subheadline.weight(.semibold))
+                    Text("Las canciones de la app Música").font(.caption).foregroundStyle(Theme.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Theme.tertiary)
+            }
+            .padding(14)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(Pressable())
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "waveform")
+                .font(.system(size: 46, weight: .light))
+                .foregroundStyle(Theme.accent)
+            Text("Aún no hay canciones").font(.headline)
+            Text("Importa archivos de audio desde la app Archivos o cópialos al iPhone desde el ordenador (carpeta de Prisma).")
+                .font(.subheadline).foregroundStyle(Theme.secondary)
+                .multilineTextAlignment(.center)
+            PillButton(title: "Importar canciones", icon: "plus", filled: true) { importing = true }
+                .frame(maxWidth: 260)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 50)
+        .padding(.horizontal, 30)
+    }
+}
+
+struct SongRow: View {
+    let song: Song
+    let isCurrent: Bool
+    let isPlaying: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Artwork(song: song, size: 48, radius: 8)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(song.title)
+                    .font(.body.weight(isCurrent ? .semibold : .regular))
+                    .foregroundStyle(isCurrent ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white))
+                    .lineLimit(1)
+                Text(song.isPlayable ? song.artist : "\(song.artist) · protegida por Apple Music")
+                    .font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if isCurrent {
+                Equalizer(playing: isPlaying)
+            } else if song.duration > 0 {
+                Text(Theme.time(song.duration)).font(.caption.monospacedDigit()).foregroundStyle(Theme.tertiary)
+            }
+        }
+        .opacity(song.isPlayable ? 1 : 0.4)
+    }
+}
+
+private extension View {
+    func plainRow() -> some View {
+        listRowBackground(Color.clear).listRowSeparator(.hidden)
+    }
+}
