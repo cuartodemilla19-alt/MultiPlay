@@ -114,15 +114,81 @@ final class ReelMotor: ObservableObject {
 
 /// Colores de cada acabado del reproductor de casete.
 struct CassetteSkin {
-    let top: Color
-    let bottom: Color
-    let ink: Color
-    let panel: Color
-    let keyFace: Color
-    let keyInk: Color
-    let stripe: Color
+    var top: Color
+    var bottom: Color
+    var ink: Color
+    var panel: Color
+    var keyFace: Color
+    var keyInk: Color
+    var stripe: Color
+    /// Pantalla LCD: texto (con su brillo) y fondo.
+    var lcdText = CassetteSkin.amber
+    var lcdBack = Color(red: 0.06, green: 0.07, blue: 0.05)
+    /// Color de PLAY hundido y de los botones pequeños encendidos.
+    var playLit = Color(red: 0.98, green: 0.62, blue: 0.10)
+    /// Filo de la carcasa y de la ventana de la cinta.
+    var edge = Color.white.opacity(0.35)
+    /// Negro puro para pantallas OLED: sin metal ni brillos (los píxeles negros quedan apagados).
+    var oled = false
+
+    static let amber = Color(red: 1.0, green: 0.74, blue: 0.28)
+
+    /// Carcasa negro puro con un color de contraste en logotipo, pantalla, filos y lo que está encendido
+    /// (las teclas apagadas van en gris claro, para que se distinga qué está activo).
+    private static func blackBody(_ accent: Color, lit: Color) -> CassetteSkin {
+        CassetteSkin(top: .black, bottom: .black, ink: accent, panel: Color(white: 0.03),
+                     keyFace: Color(white: 0.075), keyInk: Color(white: 0.82), stripe: accent,
+                     lcdText: accent, lcdBack: .black, playLit: lit, edge: accent.opacity(0.55), oled: true)
+    }
+
+    init(top: Color, bottom: Color, ink: Color, panel: Color, keyFace: Color, keyInk: Color, stripe: Color,
+         lcdText: Color = CassetteSkin.amber, lcdBack: Color = Color(red: 0.06, green: 0.07, blue: 0.05),
+         playLit: Color = Color(red: 0.98, green: 0.62, blue: 0.10), edge: Color = Color.white.opacity(0.35), oled: Bool = false) {
+        self.top = top; self.bottom = bottom; self.ink = ink; self.panel = panel
+        self.keyFace = keyFace; self.keyInk = keyInk; self.stripe = stripe
+        self.lcdText = lcdText; self.lcdBack = lcdBack; self.playLit = playLit; self.edge = edge; self.oled = oled
+    }
 
     init(_ finish: AppSettings.CassetteFinish) {
+        switch finish {
+        case .oledRed:
+            self = .blackBody(Color(red: 1.0, green: 0.20, blue: 0.20), lit: Color(red: 1.0, green: 0.16, blue: 0.18))
+            return
+        case .oledNeon:
+            self = .blackBody(Color(red: 0.30, green: 0.90, blue: 1.0), lit: Color(red: 1.0, green: 0.25, blue: 0.75))
+            stripe = Color(red: 1.0, green: 0.25, blue: 0.75)
+            return
+        case .oledGreen:
+            self = .blackBody(Color(red: 0.30, green: 1.0, blue: 0.45), lit: Color(red: 0.30, green: 1.0, blue: 0.45))
+            return
+        case .oledGold:
+            self = .blackBody(Color(red: 1.0, green: 0.78, blue: 0.35), lit: Color(red: 1.0, green: 0.70, blue: 0.20))
+            return
+        case .sunset:
+            top = Color(red: 0.98, green: 0.55, blue: 0.25); bottom = Color(red: 0.45, green: 0.15, blue: 0.45)
+            ink = Color(red: 0.30, green: 0.06, blue: 0.22); panel = Color(red: 0.28, green: 0.09, blue: 0.28)
+            keyFace = Color(red: 1.0, green: 0.89, blue: 0.76); keyInk = Color(red: 0.42, green: 0.12, blue: 0.30)
+            stripe = Color(red: 1.0, green: 0.85, blue: 0.30)
+            playLit = Color(red: 1.0, green: 0.36, blue: 0.45)
+            lcdText = Color(red: 1.0, green: 0.62, blue: 0.70)
+            return
+        case .mint:
+            top = Color(red: 0.72, green: 0.94, blue: 0.85); bottom = Color(red: 0.42, green: 0.76, blue: 0.66)
+            ink = Color(red: 0.06, green: 0.28, blue: 0.25); panel = Color(white: 0.96)
+            keyFace = Color(red: 1.0, green: 0.48, blue: 0.42); keyInk = .white
+            stripe = Color(red: 1.0, green: 0.48, blue: 0.42)
+            playLit = Color(red: 1.0, green: 0.84, blue: 0.30)
+            lcdText = Color(red: 0.50, green: 1.0, blue: 0.82)
+            return
+        case .champagne:
+            top = Color(red: 0.93, green: 0.85, blue: 0.68); bottom = Color(red: 0.68, green: 0.56, blue: 0.38)
+            ink = Color(red: 0.24, green: 0.17, blue: 0.07); panel = Color(red: 0.33, green: 0.26, blue: 0.16)
+            keyFace = Color(red: 0.97, green: 0.93, blue: 0.85); keyInk = Color(red: 0.30, green: 0.22, blue: 0.10)
+            stripe = Color(white: 0.12)
+            return
+        default:
+            break
+        }
         switch finish {
         case .silver:
             top = Color(red: 0.84, green: 0.85, blue: 0.87); bottom = Color(red: 0.62, green: 0.63, blue: 0.66)
@@ -144,12 +210,10 @@ struct CassetteSkin {
             top = Color(red: 0.93, green: 0.22, blue: 0.55); bottom = Color(red: 0.66, green: 0.08, blue: 0.36)
             ink = .white; panel = Color(white: 0.93); keyFace = Color(red: 0.35, green: 0.42, blue: 0.95); keyInk = .white
             stripe = Color(red: 0.25, green: 0.85, blue: 0.95)
+        default:
+            fatalError("acabado sin colores")
         }
     }
-
-    static let playLit = Color(red: 0.98, green: 0.62, blue: 0.10)
-    static let lcdText = Color(red: 1.0, green: 0.74, blue: 0.28)
-    static let lcdBack = Color(red: 0.06, green: 0.07, blue: 0.05)
 }
 
 // MARK: - El reproductor
@@ -315,7 +379,8 @@ struct CassettePlayerView<P: PlayerControls>: View {
         let short = long / 1.58
         return ZStack {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(LinearGradient(colors: [Color(white: 0.02), Color(white: 0.10)], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(colors: skin.oled ? [.black, .black] : [Color(white: 0.02), Color(white: 0.10)],
+                                     startPoint: .top, endPoint: .bottom))
             CassetteTape(title: player.nowTitle.isEmpty ? "Sin cinta" : player.nowTitle,
                          artist: player.nowArtist,
                          side: player.trackNumber % 2 == 0 ? "B" : "A",
@@ -354,7 +419,8 @@ struct CassettePlayerView<P: PlayerControls>: View {
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .stroke(LinearGradient(colors: [.black.opacity(0.7), .white.opacity(0.35)], startPoint: .top, endPoint: .bottom), lineWidth: 3))
+            .stroke(LinearGradient(colors: [.black.opacity(0.7), skin.edge], startPoint: .top, endPoint: .bottom),
+                    lineWidth: skin.oled ? 1.5 : 3))
         .rotation3DEffect(.degrees(ejecting ? 16 : 0), axis: (x: 1, y: 0, z: 0), anchor: .bottom, perspective: 0.5)
         .animation(.spring(response: 0.5, dampingFraction: 0.8), value: player.nowTitle)
         .animation(.spring(response: 0.35, dampingFraction: 0.6), value: ejecting)
@@ -371,7 +437,7 @@ struct CassettePlayerView<P: PlayerControls>: View {
         let keyHeight = vertical ? max((length - 16 - 3 * spacing) / 4, 34) : max(thickness - 10, 30)
         let layout = vertical ? AnyLayout(VStackLayout(spacing: spacing)) : AnyLayout(HStackLayout(spacing: spacing))
         return layout {
-            SideKey(face: player.isPlaying ? CassetteSkin.playLit : skin.keyFace, ink: player.isPlaying ? .black : skin.keyInk,
+            SideKey(face: player.isPlaying ? skin.playLit : skin.keyFace, ink: player.isPlaying ? .black : skin.keyInk,
                     latched: player.isPlaying, height: keyHeight, label: player.isPlaying ? "Pausa" : "Reproducir",
                     onTap: {
                         let willPlay = !player.isPlaying
@@ -473,12 +539,12 @@ struct CassettePlayerView<P: PlayerControls>: View {
                 .opacity(0.8)
             HStack(alignment: .center, spacing: 8) {
                 Text(Theme.time(now)).font(.system(size: 20, weight: .bold, design: .monospaced))
-                LevelMeter(active: player.isPlaying)
+                LevelMeter(active: player.isPlaying, color: skin.lcdText)
                     .frame(height: 16)
                 Text("-" + Theme.time(max(total - now, 0))).font(.system(size: 11, weight: .semibold, design: .monospaced))
-                TapeCounter(value: counter)
+                TapeCounter(value: counter, ink: skin.oled ? skin.lcdText : .white)
             }
-            SegmentBar(value: progress, color: CassetteSkin.lcdText)
+            SegmentBar(value: progress, color: skin.lcdText)
                 .frame(height: 8)
                 .padding(.vertical, 4)
                 .overlay {
@@ -508,17 +574,17 @@ struct CassettePlayerView<P: PlayerControls>: View {
             // Volumen en la propia pantalla (el del iPhone; también deja elegir altavoz o AirPlay).
             HStack(spacing: 8) {
                 Text("VOL").font(.system(size: 9, weight: .heavy, design: .monospaced)).opacity(0.7)
-                SystemVolume(tint: UIColor(CassetteSkin.lcdText))
+                SystemVolume(tint: UIColor(skin.lcdText))
                     .frame(height: 22)
                     .accessibilityLabel("Volumen")
             }
         }
-        .foregroundStyle(CassetteSkin.lcdText)
-        .shadow(color: CassetteSkin.lcdText.opacity(0.45), radius: 3)
+        .foregroundStyle(skin.lcdText)
+        .shadow(color: skin.lcdText.opacity(0.45), radius: 3)
         .padding(10)
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(CassetteSkin.lcdBack)
+                .fill(skin.lcdBack)
                 .overlay(LinearGradient(colors: [.white.opacity(0.06), .clear], startPoint: .top, endPoint: .center)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous)))
         }
@@ -703,7 +769,7 @@ struct RoundKey: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(on ? CassetteSkin.playLit : skin.keyInk)
+                .foregroundStyle(on ? skin.playLit : skin.keyInk)
                 .frame(width: 44, height: 44)
                 .background(Circle().fill(LinearGradient(colors: [skin.keyFace.opacity(0.9), skin.keyFace],
                                                          startPoint: .top, endPoint: .bottom)))
@@ -721,16 +787,24 @@ struct DeviceBody: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [skin.top, skin.bottom], startPoint: .top, endPoint: .bottom)
-            BrushedMetal()
-            // Brillo de una luz desde arriba a la izquierda
-            RadialGradient(colors: [.white.opacity(0.18), .clear], center: UnitPoint(x: 0.15, y: 0.05),
-                           startRadius: 10, endRadius: 520)
-            // Bisel de la carcasa
-            RoundedRectangle(cornerRadius: 48, style: .continuous)
-                .stroke(LinearGradient(colors: [.white.opacity(0.45), .black.opacity(0.5)], startPoint: .top, endPoint: .bottom),
-                        lineWidth: 3)
-                .padding(2)
+            if skin.oled {
+                // Negro puro: en una pantalla OLED esos píxeles quedan apagados. Solo un filo fino de color.
+                Color.black
+                RoundedRectangle(cornerRadius: 48, style: .continuous)
+                    .stroke(skin.edge, lineWidth: 1.5)
+                    .padding(2)
+            } else {
+                LinearGradient(colors: [skin.top, skin.bottom], startPoint: .top, endPoint: .bottom)
+                BrushedMetal()
+                // Brillo de una luz desde arriba a la izquierda
+                RadialGradient(colors: [.white.opacity(0.18), .clear], center: UnitPoint(x: 0.15, y: 0.05),
+                               startRadius: 10, endRadius: 520)
+                // Bisel de la carcasa
+                RoundedRectangle(cornerRadius: 48, style: .continuous)
+                    .stroke(LinearGradient(colors: [.white.opacity(0.45), .black.opacity(0.5)], startPoint: .top, endPoint: .bottom),
+                            lineWidth: 3)
+                    .padding(2)
+            }
         }
         .ignoresSafeArea()
     }
@@ -785,6 +859,7 @@ private struct TextWidthKey: PreferenceKey {
 /// Vúmetro de la pantalla (canales L y R).
 struct LevelMeter: View {
     let active: Bool
+    var color: Color = CassetteSkin.amber
     private let segments = 12
 
     var body: some View {
@@ -811,7 +886,7 @@ struct LevelMeter: View {
         HStack(spacing: 2) {
             ForEach(0..<segments, id: \.self) { i in
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(i >= segments - 2 ? Color.red : CassetteSkin.lcdText)
+                    .fill(i >= segments - 2 ? Color.red : color)
                     .opacity(Double(i) < level * Double(segments) ? 1 : 0.12)
             }
         }
@@ -1069,13 +1144,14 @@ struct SegmentBar: View {
 /// Contador mecánico de cinta de tres cifras.
 struct TapeCounter: View {
     let value: Int
+    var ink: Color = .white
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(Array(String(format: "%03ld", max(value, 0)).enumerated()), id: \.offset) { _, digit in
                 Text(String(digit))
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(ink)
                     .frame(width: 12, height: 16)
                     .background(Color.black, in: RoundedRectangle(cornerRadius: 2))
                     .contentTransition(.numericText())

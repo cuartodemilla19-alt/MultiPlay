@@ -13,6 +13,10 @@ App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 - Ecualizador de 10 bandas con 17 estilos y preamplificador para tu música guardada (botón de ajustes en la pantalla de la canción).
 - Al poner una fuente se pausa la otra. Llamadas, Siri y auriculares desconectados se respetan.
 
+### Novedades 3.8
+- Casete en **Negro OLED** (rojo, neón, verde y oro): carcasa y pantalla en negro puro, con el color de contraste en el logotipo, la pantalla y lo que está encendido.
+- Nuevos acabados: Atardecer, Menta y Champán.
+
 ### Novedades 3.7.1
 - Casete más grande, como un walkman de verdad: la ventana con la cinta ocupa casi todo el aparato y las teclas grandes salen por el canto (a la derecha de pie, arriba de costado). La pantalla lleva el volumen dentro.
 - Cover Flow más grande: de pie la carátula ocupa casi todo el ancho; de costado usa todo el alto con la barra y los datos encima.

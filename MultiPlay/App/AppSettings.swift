@@ -33,6 +33,8 @@ final class AppSettings: ObservableObject {
     /// Acabado del reproductor de casete.
     enum CassetteFinish: String, CaseIterable, Identifiable {
         case silver, graphite, blue, red, pink
+        case oledRed, oledNeon, oledGreen, oledGold
+        case sunset, mint, champagne
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -41,8 +43,17 @@ final class AppSettings: ObservableObject {
             case .blue: return "Azul"
             case .red: return "Rojo"
             case .pink: return "Rosa"
+            case .oledRed: return "Negro OLED · rojo"
+            case .oledNeon: return "Negro OLED · neón"
+            case .oledGreen: return "Negro OLED · verde"
+            case .oledGold: return "Negro OLED · oro"
+            case .sunset: return "Atardecer"
+            case .mint: return "Menta"
+            case .champagne: return "Champán"
             }
         }
+        /// Carcasa negro puro, pensada para pantallas OLED.
+        var isOLED: Bool { [.oledRed, .oledNeon, .oledGreen, .oledGold].contains(self) }
     }
 
     // Apariencia
