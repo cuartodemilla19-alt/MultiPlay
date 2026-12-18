@@ -27,7 +27,7 @@ struct YouTubeSong: Identifiable, Hashable, Codable {
 enum YouTubeSearch {
     enum SearchError: LocalizedError {
         case badResponse(Int)
-        var errorDescription: String? { "YouTube no respondió. Revisa tu conexión." }
+        var errorDescription: String? { "Unlimited no respondió. Revisa tu conexión." }
     }
 
     /// Versión del cliente web de YouTube Music (probada en diciembre de 2026).

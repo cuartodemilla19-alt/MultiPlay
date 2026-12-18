@@ -74,7 +74,7 @@ extension YouTubePlayer: PlayerControls {
     var nowTitle: String { current?.title ?? "" }
     var nowArtist: String { current?.artist ?? "" }
     var nowArtwork: ArtworkSource { .url(current?.thumbnailURL) }
-    var sourceLabel: String { "YouTube · sin anuncios" }
+    var sourceLabel: String { "Unlimited" }
     var hasTrack: Bool { current != nil }
     var trackNumber: Int { current == nil ? 0 : index + 1 }
     var trackCount: Int { queue.count }

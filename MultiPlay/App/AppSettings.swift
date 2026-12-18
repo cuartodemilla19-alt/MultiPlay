@@ -16,8 +16,8 @@ final class AppSettings: ObservableObject {
         }
         var detail: String {
             switch self {
-            case .datos: return "Pide a YouTube la versión más ligera. Gasta menos datos y arranca antes."
-            case .auto: return "YouTube elige según tu conexión."
+            case .datos: return "Pide la versión más ligera. Gasta menos datos y arranca antes."
+            case .auto: return "Se elige según tu conexión."
             case .alta: return "Pide la mejor versión disponible. Gasta más datos."
             }
         }

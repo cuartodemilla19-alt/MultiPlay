@@ -474,6 +474,73 @@
     }
   }, 250);
 
+  // ---------------------------------------------------------------- 8. Karaoke: bajar la voz
+  // La voz principal suele ir en el centro de la mezcla (igual en los dos altavoces): restando un canal
+  // del otro casi desaparece. Los graves, que también van al centro, se devuelven con un filtro.
+  // Usa Web Audio: el vídeo queda conectado a él hasta que la app vuelve a abrir el reproductor.
+  var K = null;
+  function karaokeGraph(v) {
+    if (K) return K.el === v ? K : null;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC || !v) return null;
+    try {
+      var ctx = new AC();
+      var src = ctx.createMediaElementSource(v);
+      var dry = ctx.createGain(), wet = ctx.createGain();
+      var split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2);
+      var minusRight = ctx.createGain(), side = ctx.createGain();
+      var bass = ctx.createBiquadFilter(), probe = ctx.createAnalyser();
+      minusRight.gain.value = -1;
+      bass.type = 'lowpass'; bass.frequency.value = 140;
+      probe.fftSize = 1024;
+      src.connect(dry); dry.connect(ctx.destination);                       // normal
+      src.connect(split);
+      split.connect(side, 0); split.connect(minusRight, 1); minusRight.connect(side);   // izquierda − derecha
+      side.connect(merge, 0, 0); side.connect(merge, 0, 1);
+      merge.connect(wet); src.connect(bass); bass.connect(wet);             // sin voz + graves
+      wet.connect(ctx.destination);
+      src.connect(probe);
+      dry.gain.value = 1; wet.gain.value = 0;
+      K = { ctx: ctx, el: v, dry: dry, wet: wet, probe: probe };
+      return K;
+    } catch (e) {
+      post({ ev: 'karaoke', ok: false, on: false, routed: false, reason: 'Web Audio: ' + e });
+      return null;
+    }
+  }
+  function karaokeLevel() {
+    var a = new Float32Array(K.probe.fftSize), m = 0;
+    K.probe.getFloatTimeDomainData(a);
+    for (var i = 0; i < a.length; i++) { var x = Math.abs(a[i]); if (x > m) m = x; }
+    return m;
+  }
+  function setKaraoke(on) {
+    if (!on && !K) { post({ ev: 'karaoke', ok: true, on: false, routed: false }); return; }
+    var v = vid(), k = karaokeGraph(v);
+    if (!k) { post({ ev: 'karaoke', ok: false, on: false, routed: !!K, reason: 'sin vídeo o sin Web Audio' }); return; }
+    try { k.ctx.resume(); } catch (e) {}
+    var t = k.ctx.currentTime;
+    k.dry.gain.setTargetAtTime(on ? 0 : 1, t, 0.04);
+    k.wet.gain.setTargetAtTime(on ? 1 : 0, t, 0.04);
+    post({ ev: 'karaoke', ok: true, on: !!on, routed: true });
+    if (!on) return;
+    // Si iOS no deja leer el sonido de esta canción, por Web Audio solo llega silencio: se avisa.
+    var heard = false, checks = 0, idle = 0;
+    var timer = setInterval(function () {
+      if (!K || !v.isConnected) { clearInterval(timer); return; }
+      if (v.paused || adShowing()) { if (++idle > 120) clearInterval(timer); return; }
+      checks++;
+      if (karaokeLevel() > 0.0005) heard = true;
+      if (heard || checks >= 16) {
+        clearInterval(timer);
+        if (!heard) post({ ev: 'karaoke', ok: false, on: false, routed: true, reason: 'silencio' });
+      }
+    }, 250);
+  }
+  document.addEventListener('play', function (e) {
+    if (K && e.target === K.el) { try { K.ctx.resume(); } catch (err) {} }
+  }, true);
+
   // ---------------------------------------------------------------- 7. Órdenes de la app
   var api = {
     setQueue: function (items, index) { S.queue = items || []; if (typeof index === 'number') S.index = index; },
@@ -508,6 +575,7 @@
     setAudioOnly: function (on) { S.audioOnly = !!on; audioOnly(vid()); },
     setQuality: function (mode) { S.quality = mode === 'auto' || mode === 'alta' ? mode : 'datos'; quality(); },
     setStopAfter: function (on) { S.stopAfter = !!on; },
+    karaoke: function (on) { setKaraoke(!!on); },
     resume: function () { if (S.want) play(); },
     remote: function (action, arg) { if (remote[action]) remote[action](arg); },   // para las pruebas
     report: function () { post({ ev: 'diag', id: S.current, text: diag() }); },

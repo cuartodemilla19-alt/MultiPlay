@@ -7,6 +7,8 @@ import SwiftUI
 ///    con el móvil bloqueado.
 @main
 struct PrismaApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     init() {
         AudioSessionSetup.activate()
         _ = SoundSettings.shared   // ecualizador listo antes de la primera canción

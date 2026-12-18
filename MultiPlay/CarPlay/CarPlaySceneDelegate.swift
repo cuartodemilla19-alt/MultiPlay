@@ -239,7 +239,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let library = YouTubeLibrary.shared
         return list.enumerated().map { i, song in
             let liked = library.isFavorite(song)
-            let detail = (liked ? "♥ " : "") + (song.artist.isEmpty ? "YouTube" : song.artist)
+            let detail = (liked ? "♥ " : "") + (song.artist.isEmpty ? "Unlimited" : song.artist)
             let row = CPListItem(text: song.title, detailText: detail, image: UIImage(systemName: "music.note"))
             row.isPlaying = song.id == playing
             row.handler = { [weak self] _, done in

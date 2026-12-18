@@ -94,13 +94,8 @@ struct YouTubeView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("YouTube").font(.system(size: 34, weight: .bold, design: .rounded))
+                Text("Unlimited").font(.system(size: 34, weight: .bold, design: .rounded))
                 Spacer()
-                Label("Sin anuncios", systemImage: "checkmark.shield.fill")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Theme.surfaceStrong, in: Capsule())
-                    .foregroundStyle(Theme.cyan)
                 Button { Theme.tap(); coverFlow = true } label: {
                     Image(systemName: "square.stack.fill")
                         .font(.system(size: 16, weight: .semibold))
@@ -284,7 +279,7 @@ struct YouTubeView: View {
                     .font(.system(size: 40, weight: .light))
                     .foregroundStyle(Theme.accent)
                 Text("Busca cualquier canción").font(.headline)
-                Text("Suena al momento, sin anuncios, y sigue con canciones parecidas. También con el móvil bloqueado.")
+                Text("Suena al momento y sigue con canciones parecidas. También con el móvil bloqueado.")
                     .font(.subheadline).foregroundStyle(Theme.secondary)
                     .multilineTextAlignment(.center)
             }

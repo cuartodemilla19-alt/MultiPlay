@@ -12,6 +12,7 @@ struct NowPlayingSheet<P: PlayerControls>: View {
     @State private var backdrop: UIImage?
     @State private var showQueue = false
     @State private var showSound = false
+    @State private var showKaraoke = false
     @ObservedObject private var sound = SoundSettings.shared
     @ObservedObject private var timer = SleepTimer.shared
     @Environment(\.dismiss) private var dismiss
@@ -99,6 +100,18 @@ struct NowPlayingSheet<P: PlayerControls>: View {
                     }
                     .buttonStyle(Pressable())
                     .accessibilityLabel("Vista de casete retro")
+                    if youtubeSong != nil {
+                        Spacer()
+                        Button { Theme.tap(); showKaraoke = true } label: {
+                            Image(systemName: "music.mic")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(Theme.secondary)
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(Pressable())
+                        .accessibilityLabel("Karaoke")
+                        .fullScreenCover(isPresented: $showKaraoke) { KaraokeView() }
+                    }
                     Spacer()
                     Button {
                         Theme.tap()

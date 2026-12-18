@@ -27,31 +27,15 @@ struct CoverFlowView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let size = min(geo.size.width * 0.58, geo.size.height * 0.40)
-            VStack(spacing: 0) {
-                topBar
-                if albums.isEmpty {
-                    Spacer()
-                    empty
-                    Spacer()
-                } else {
-                    Spacer(minLength: 8)
-                    CoverFlowStrip(albums: albums, center: $center, flipped: $flipped, playingAlbum: playingAlbum,
-                                   playingID: playingID, size: size) { album, start, shuffled in
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        album.play(from: start, shuffled: shuffled)
-                    }
-                    .frame(height: size * 1.45)
-                    info.padding(.top, 6)
-                    Spacer(minLength: 8)
-                    scrubber.padding(.horizontal, 24)
-                    CoverFlowNowPlaying(showPlayer: $showPlayer).padding(.top, 10)
-                }
+            if geo.size.width > geo.size.height {
+                landscape(geo)
+            } else {
+                portrait(geo)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
         }
         .background { background }
         .preferredColorScheme(.dark)
+        .allowsLandscape()
         .onAppear { reload(jumpToPlaying: true) }
         .onChange(of: origin) { _ in flipped = false; reload(jumpToPlaying: true) }
         .onReceive(library.$imported.dropFirst()) { _ in if origin == .local { reload() } }
@@ -67,6 +51,82 @@ struct CoverFlowView: View {
             if !Task.isCancelled { backdrop = small }
         }
         .playerPresenter(isShown: $showPlayer)
+    }
+
+    private func strip(size: CGFloat) -> some View {
+        CoverFlowStrip(albums: albums, center: $center, flipped: $flipped, playingAlbum: playingAlbum,
+                       playingID: playingID, size: size) { album, start, shuffled in
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            album.play(from: start, shuffled: shuffled)
+        }
+    }
+
+    /// Con el móvil de costado: las carátulas ocupan todo el ancho (de borde a borde, también bajo
+    /// la cámara) y debajo una franja con el álbum y los botones.
+    private func landscape(_ geo: GeometryProxy) -> some View {
+        let insets = geo.safeAreaInsets
+        let side = max(insets.leading, insets.trailing)
+        let size = min(geo.size.height * 0.48, geo.size.width * 0.30)
+        return VStack(spacing: 0) {
+            topBar.padding(.horizontal, side)
+            if albums.isEmpty {
+                Spacer()
+                empty
+                Spacer()
+            } else {
+                strip(size: size)
+                    // Más ancho que la zona segura: llega de borde a borde de la pantalla.
+                    .frame(width: geo.size.width + insets.leading + insets.trailing)
+                    .frame(maxHeight: .infinity)
+                landscapeInfo.padding(.horizontal, side + 8)
+            }
+        }
+        .frame(width: geo.size.width, height: geo.size.height)
+    }
+
+    private var landscapeInfo: some View {
+        HStack(spacing: 14) {
+            if let album = centerAlbum {
+                if playingAlbum == center { PlayingBars() }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(album.title).font(.headline).lineLimit(1)
+                    Text("\(album.artist) · \(details(album))").font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                PillButton(title: "Reproducir", icon: "play.fill", filled: true) { album.play() }
+                    .frame(width: 150)
+                PillButton(title: "Aleatorio", icon: "shuffle") { album.play(shuffled: true) }
+                    .frame(width: 140)
+                Button { Theme.tap(); showPlayer = true } label: {
+                    Image(systemName: "play.circle.fill").font(.system(size: 30))
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Abrir lo que suena")
+            }
+        }
+        .padding(.bottom, 6)
+        .transaction { $0.animation = nil }
+    }
+
+    private func portrait(_ geo: GeometryProxy) -> some View {
+        let size = min(geo.size.width * 0.58, geo.size.height * 0.40)
+        return VStack(spacing: 0) {
+                topBar
+                if albums.isEmpty {
+                    Spacer()
+                    empty
+                    Spacer()
+                } else {
+                    Spacer(minLength: 8)
+                    strip(size: size)
+                        .frame(height: size * 1.45)
+                    info.padding(.top, 6)
+                    Spacer(minLength: 8)
+                    scrubber.padding(.horizontal, 24)
+                    CoverFlowNowPlaying(showPlayer: $showPlayer).padding(.top, 10)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
     }
 
     /// Cambia la canción que suena (no cada segundo: solo al cambiar de canción o de origen).
@@ -115,7 +175,7 @@ struct CoverFlowView: View {
             .accessibilityLabel("Cerrar")
             Picker("Origen", selection: $origin) {
                 Text("Tu música").tag(Album.Origin.local)
-                Text("YouTube").tag(Album.Origin.youtube)
+                Text("Unlimited").tag(Album.Origin.youtube)
             }
             .pickerStyle(.segmented)
             .onChange(of: origin) { _ in tick.selectionChanged() }
@@ -189,7 +249,7 @@ struct CoverFlowView: View {
             Text("Aún no hay álbumes").font(.headline)
             Text(origin == .local
                  ? "Importa canciones o da acceso a la música del iPhone. Se agrupan por el álbum de sus etiquetas (o por la carpeta en la que estén)."
-                 : "Marca ♥ canciones de YouTube o añádelas a tus listas: aquí aparecen agrupadas por su álbum.")
+                 : "Marca ♥ canciones de Unlimited o añádelas a tus listas: aquí aparecen agrupadas por su álbum.")
                 .font(.subheadline).foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)
         }

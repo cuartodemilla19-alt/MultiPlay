@@ -168,6 +168,7 @@ struct CassettePlayerView<P: PlayerControls>: View {
     @State private var showQueue = false
     @State private var showSound = false
     @State private var ejecting = false
+    @State private var showKaraoke = false
     @State private var pull: CGFloat = 0
 
     private var skin: CassetteSkin { CassetteSkin(settings.cassetteFinish) }
@@ -184,28 +185,18 @@ struct CassettePlayerView<P: PlayerControls>: View {
 
     var body: some View {
         GeometryReader { geo in
-            let keysWidth: CGFloat = min(84, geo.size.width * 0.21)
-            let doorWidth = geo.size.width - 32 - keysWidth - 12
-            let doorHeight = max(geo.size.height - 330, 200)
-            VStack(spacing: 12) {
-                header
-                HStack(alignment: .top, spacing: 12) {
-                    door(width: doorWidth, height: doorHeight)
-                    sideKeys(height: doorHeight).frame(width: keysWidth)
-                }
-                lcd
-                volume
-                smallButtons
+            if geo.size.width > geo.size.height {
+                landscape(geo.size)
+            } else {
+                portrait(geo.size)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 4)
-            .padding(.bottom, 6)
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
         .background { DeviceBody(skin: skin) }
+        .allowsLandscape()
         .offset(y: pull)
         .sheet(isPresented: $showQueue) { QueueView(player: player) }
         .sheet(isPresented: $showSound) { EqualizerView(forYouTube: isYouTube) }
+        .fullScreenCover(isPresented: $showKaraoke) { KaraokeView() }
         .preferredColorScheme(.dark)
         .onAppear {
             Haptics.prepare()
@@ -217,6 +208,54 @@ struct CassettePlayerView<P: PlayerControls>: View {
         .onChange(of: player.isPlaying) { playing in motor.playing = playing }
         .onChange(of: progress) { value in motor.progress = value }
         .onChange(of: player.nowTitle) { _ in Haptics.latch() }   // entra otra cinta
+    }
+
+    /// De pie: la cinta en vertical, las teclas al lado y la pantalla debajo.
+    private func portrait(_ size: CGSize) -> some View {
+        let keysWidth: CGFloat = min(84, size.width * 0.21)
+        let doorWidth = size.width - 32 - keysWidth - 12
+        let doorHeight = max(size.height - 330, 200)
+        return VStack(spacing: 12) {
+            header
+            HStack(alignment: .top, spacing: 12) {
+                door(width: doorWidth, height: doorHeight, upright: true)
+                sideKeys(height: doorHeight).frame(width: keysWidth)
+            }
+            lcd
+            volume
+            smallButtons
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+        .frame(width: size.width, height: size.height, alignment: .top)
+    }
+
+    /// De costado, como un walkman tumbado: la cinta acostada a la izquierda, en medio la pantalla con
+    /// los datos y los botones, y las teclas grandes a la derecha. Ocupa todo el ancho.
+    private func landscape(_ size: CGSize) -> some View {
+        let keysWidth: CGFloat = 80
+        let panelWidth = min(max(size.width * 0.36, 280), 350)
+        let height = max(size.height - 58, 200)
+        let doorWidth = max(size.width - 24 - keysWidth - panelWidth - 24, 200)
+        return VStack(spacing: 8) {
+            header
+            HStack(alignment: .top, spacing: 12) {
+                door(width: doorWidth, height: height, upright: false)
+                VStack(spacing: 8) {
+                    lcd
+                    Spacer(minLength: 0)
+                    volume
+                    smallButtons
+                }
+                .frame(width: panelWidth, height: height)
+                sideKeys(height: height).frame(width: keysWidth)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .padding(.bottom, 4)
+        .frame(width: size.width, height: size.height, alignment: .top)
     }
 
     // MARK: Cabecera
@@ -265,10 +304,10 @@ struct CassettePlayerView<P: PlayerControls>: View {
 
     // MARK: Compartimento de la cinta
 
-    private func door(width: CGFloat, height: CGFloat) -> some View {
+    private func door(width: CGFloat, height: CGFloat, upright: Bool) -> some View {
         let inner = CGSize(width: width - 28, height: height - 44)
-        // La cinta va en vertical: su lado largo ocupa el alto de la ventana.
-        let long = min(inner.height, inner.width * 1.58)
+        // De pie, la cinta va en vertical (su lado largo ocupa el alto de la ventana); de costado, acostada.
+        let long = upright ? min(inner.height, inner.width * 1.58) : min(inner.width, inner.height * 1.58)
         let short = long / 1.58
         return ZStack {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -278,8 +317,8 @@ struct CassettePlayerView<P: PlayerControls>: View {
                          side: player.trackNumber % 2 == 0 ? "B" : "A",
                          progress: progress, stripe: skin.stripe, motor: motor)
                 .frame(width: long, height: short)
-                .rotationEffect(.degrees(-90))
-                .frame(width: short, height: long)
+                .rotationEffect(.degrees(upright ? -90 : 0))
+                .frame(width: upright ? short : long, height: upright ? long : short)
                 .offset(y: ejecting ? -height * 0.07 : 0)
                 .id(player.nowTitle)
                 .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
@@ -509,6 +548,9 @@ struct CassettePlayerView<P: PlayerControls>: View {
             Menu {
                 Picker("Acabado", selection: $settings.cassetteFinish) {
                     ForEach(AppSettings.CassetteFinish.allCases) { Text($0.title).tag($0) }
+                }
+                if isYouTube {
+                    Button { showKaraoke = true } label: { Label("Karaoke", systemImage: "music.mic") }
                 }
                 Button { switchStyle(.modern) } label: { Label("Vista moderna", systemImage: "rectangle.portrait") }
             } label: {

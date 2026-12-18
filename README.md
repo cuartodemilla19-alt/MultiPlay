@@ -1,4 +1,4 @@
-# Prisma 3 — música guardada y YouTube sin anuncios
+# Prisma 3 — tu música guardada y Unlimited
 
 App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 
@@ -12,6 +12,11 @@ App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 - Cola («A continuación»), aleatorio, repetir, favoritas y escuchado recientemente.
 - Ecualizador de 10 bandas con 17 estilos y preamplificador para tu música guardada (botón de ajustes en la pantalla de la canción).
 - Al poner una fuente se pausa la otra. Llamadas, Siri y auriculares desconectados se respetan.
+
+### Novedades 3.7
+- **Unlimited**: la pestaña de música por internet (antes «YouTube») cambia de nombre.
+- **Karaoke** en Unlimited (botón del micrófono en el reproductor, o en el menú del casete): letra sincronizada a pantalla completa que avanza sola, la línea que toca iluminada con una barra de progreso, cuenta atrás antes de empezar, tocar una línea salta a ese punto, ajuste de sincronía (±0,5 s) y «Bajar la voz» (resta el centro de la mezcla y conserva los graves). Letras de LRCLIB (base de datos abierta; solo se envían título, artista y duración).
+- **Cover Flow y casete en horizontal**: gira el móvil y ocupan todo el ancho. El casete de costado pone la cinta acostada, la pantalla en medio y las teclas a la derecha. El resto de la app sigue en vertical.
 
 ### Novedades 3.6 (fluidez con YouTube)
 - Las pantallas con listas ya no se redibujan con cada segundo de la canción (antes las dos pestañas enteras se volvían a dibujar una vez por segundo con YouTube y cuatro con tu música, y unas ocho veces seguidas al tocar una canción).

@@ -105,7 +105,7 @@ struct TabBar: View {
 
     var body: some View {
         HStack {
-            item(.youtube, title: "YouTube", icon: "play.rectangle.fill")
+            item(.youtube, title: "Unlimited", icon: "infinity")
             item(.music, title: "Tu música", icon: "music.note")
             item(.settings, title: "Ajustes", icon: "gearshape.fill")
         }

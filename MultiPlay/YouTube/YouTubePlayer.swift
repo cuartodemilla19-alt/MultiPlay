@@ -32,8 +32,14 @@ final class YouTubePlayer: NSObject, ObservableObject {
     @Published private(set) var isReady = false
     @Published private(set) var blockerActive = false
     @Published private(set) var notice: String?
+    /// Karaoke: la voz está bajada.
+    @Published private(set) var voiceReduced = false
 
     var current: YouTubeSong? { queue.indices.contains(index) ? queue[index] : nil }
+    /// Cuándo llegó el último tiempo del reproductor (para saber el segundo exacto entre avisos).
+    private(set) var elapsedAt = Date()
+    /// El sonido pasa por el filtro de karaoke (hasta que se vuelve a abrir el reproductor).
+    private var voiceRouted = false
 
     let webView: WKWebView
     private(set) var wantsPlay = false
@@ -196,6 +202,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
         guard queue.indices.contains(position) else { return }
         index = position
         elapsed = 0
+        elapsedAt = Date()
         duration = queue[position].duration
         YouTubeLibrary.shared.remember(queue[position])
         ListeningStats.shared.played(queue[position])
@@ -285,6 +292,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
 
     func seek(to seconds: Double) {
         elapsed = seconds
+        elapsedAt = Date()
         markCommand()
         send("seek", seconds)
     }
@@ -325,15 +333,19 @@ final class YouTubePlayer: NSObject, ObservableObject {
     }
 
     /// Abre el reproductor integrado: con la canción actual sonando o, si no, precargado en silencio.
-    private func bootPlayer() {
+    /// `start`: segundo donde empezar (al volver a abrirlo a mitad de canción).
+    private func bootPlayer(start: Double = 0) {
         guard pageLoaded else { return }
         isReady = false
+        voiceRouted = false
+        voiceReduced = false
+        let at = Int(max(start.isFinite ? start : 0, 0))
         if wantsPlay, let song = current, YouTubeSearch.isValidID(song.id) {
-            run("prisma.boot('\(song.id)', true)")
+            run("prisma.boot('\(song.id)', true, \(at))")
             send("adopt", items(queue), index)
         } else {
             let id = current.map(\.id).flatMap { YouTubeSearch.isValidID($0) ? $0 : nil } ?? Self.warmID
-            run("prisma.boot('\(id)', false)")
+            run("prisma.boot('\(id)', false, \(current == nil ? 0 : at))")
             if !queue.isEmpty { send("setQueue", items(queue), index) }
         }
         send("setRepeat", repeatMode.name)
@@ -345,6 +357,35 @@ final class YouTubePlayer: NSObject, ObservableObject {
         let settings = AppSettings.shared
         send("setAudioOnly", settings.audioOnly)
         send("setQuality", settings.youtubeQuality.rawValue)
+    }
+
+    // MARK: - Karaoke
+
+    /// El segundo de la canción ahora mismo (el reproductor avisa una vez por segundo; entre medias se calcula).
+    func position(at date: Date = Date()) -> Double {
+        guard isPlaying else { return elapsed }
+        return elapsed + min(max(date.timeIntervalSince(elapsedAt), 0), 1.2)
+    }
+
+    /// Bajar (o devolver) la voz de la canción.
+    func setVoiceReduced(_ on: Bool) {
+        guard current != nil else { return }
+        send("karaoke", on)
+    }
+
+    /// Al salir del karaoke: si el sonido pasó por el filtro, se vuelve a abrir el reproductor en el
+    /// mismo punto, para que siga sonando como siempre (también con el móvil bloqueado).
+    func endKaraoke() {
+        guard voiceRouted else { voiceReduced = false; return }
+        reopenPlayer()
+    }
+
+    private func reopenPlayer() {
+        let at = position()
+        bootPlayer(start: at)
+        elapsed = at
+        elapsedAt = Date()
+        if wantsPlay { isBuffering = true; armWatchdog() }
     }
 
     /// Temporizador: parar al acabar la canción que suena.
@@ -391,6 +432,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
             guard id == current?.id else { return }
             isBuffering = false
             isPlaying = true
+            elapsedAt = Date()
             failures = 0
             cancelWatchdog()
             if let ms = Self.number(message["ms"]) { Log.add("Suena «\(current?.title ?? "")» (\(Int(ms)) ms)") }
@@ -400,10 +442,10 @@ final class YouTubePlayer: NSObject, ObservableObject {
         case "state":
             guard id == current?.id else { return }
             let playing = message["playing"] as? Bool ?? false
-            if let t = Self.number(message["t"]), t.isFinite, abs(t - elapsed) > 0.25 { elapsed = t }
+            if let t = Self.number(message["t"]), t.isFinite, abs(t - elapsed) > 0.25 { elapsed = t; elapsedAt = Date() }
             if let d = Self.number(message["d"]), d.isFinite, d > 1, abs(d - duration) > 0.5 { duration = d }
             if Date().timeIntervalSince(lastCommand) > 0.8, let want = message["want"] as? Bool { wantsPlay = want }
-            if playing != isPlaying { isPlaying = playing }
+            if playing != isPlaying { isPlaying = playing; elapsedAt = Date() }
             let buffering = wantsPlay && !playing
             if buffering != isBuffering { isBuffering = buffering }
         case "userPause":
@@ -464,6 +506,16 @@ final class YouTubePlayer: NSObject, ObservableObject {
                 armWatchdog()
             } else {
                 fail(id, reason: "no empieza")
+            }
+        case "karaoke":
+            if let routed = message["routed"] as? Bool { voiceRouted = routed }
+            if message["ok"] as? Bool == true {
+                voiceReduced = message["on"] as? Bool ?? false
+            } else {
+                voiceReduced = false
+                Log.add("Karaoke: no se pudo bajar la voz (\(message["reason"] as? String ?? "-"))")
+                show("Aquí no se puede bajar la voz de esta canción")
+                if voiceRouted { reopenPlayer() }   // vuelve a sonar normal
             }
         case "diag":
             Log.add("Diagnóstico: \(message["text"] as? String ?? "?")")

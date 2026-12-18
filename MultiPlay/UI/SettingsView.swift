@@ -47,7 +47,7 @@ struct SettingsView: View {
                 }
             }
             Button { coverFlow = .local } label: { label("square.stack.fill", "Álbumes de tu música").foregroundStyle(.white) }
-            Button { coverFlow = .youtube } label: { label("square.stack", "Álbumes de YouTube").foregroundStyle(.white) }
+            Button { coverFlow = .youtube } label: { label("square.stack", "Álbumes de Unlimited").foregroundStyle(.white) }
         } header: {
             Text("Apariencia")
         } footer: {
@@ -91,7 +91,7 @@ struct SettingsView: View {
         } header: {
             Text("Sonido")
         } footer: {
-            Text("El ecualizador, el fundido, el volumen uniforme, el mono y el balance se aplican a tu música. iOS no deja cambiar el sonido de las páginas web, así que en YouTube no tienen efecto.")
+            Text("El ecualizador, el fundido, el volumen uniforme, el mono y el balance se aplican a tu música. iOS no deja cambiar el sonido de las páginas web, así que en Unlimited no tienen efecto.")
         }
     }
 
@@ -113,9 +113,9 @@ struct SettingsView: View {
             Toggle(isOn: $settings.audioOnly) { label("music.note", "Solo audio") }
             Toggle(isOn: $settings.autoRadio) { label("dot.radiowaves.up.forward", "Seguir con canciones parecidas") }
         } header: {
-            Text("YouTube")
+            Text("Unlimited")
         } footer: {
-            Text(settings.youtubeQuality.detail + " «Solo audio» evita que iOS trate la canción como un vídeo y la corte al bloquear el móvil.")
+            Text(settings.youtubeQuality.detail + " «Solo audio» evita que iOS trate la canción como un vídeo y la corte al bloquear el móvil. Unlimited reproduce la música con el reproductor oficial integrado de YouTube.")
         }
     }
 

@@ -347,7 +347,7 @@ struct PlaylistView: View {
             .confirmationDialog("¿Borrar esta lista?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Borrar lista", role: .destructive) { store.delete(listID); dismiss() }
             } message: {
-                Text("Las canciones siguen en YouTube; solo se borra la lista.")
+                Text("Las canciones siguen en Unlimited; solo se borra la lista.")
             }
         }
         .preferredColorScheme(.dark)

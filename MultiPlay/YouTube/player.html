@@ -40,8 +40,8 @@
   });
 
   window.prisma = {
-    // Abre el reproductor con una canción. autoplay = empezar a sonar ya.
-    boot: function (id, autoplay) {
+    // Abre el reproductor con una canción. autoplay = empezar a sonar ya; start = segundo donde empezar.
+    boot: function (id, autoplay, start) {
       ready = false;
       pending = [];
       if (frame) frame.remove();
@@ -50,7 +50,8 @@
       frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
       frame.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) +
         '?enablejsapi=1&playsinline=1&rel=0&controls=0&disablekb=1&fs=0&iv_load_policy=3' +
-        '&autoplay=' + (autoplay ? 1 : 0) + '&origin=' + encodeURIComponent(location.origin);
+        '&autoplay=' + (autoplay ? 1 : 0) + (start > 0 ? '&start=' + Math.floor(start) : '') +
+        '&origin=' + encodeURIComponent(location.origin);
       document.body.appendChild(frame);
       post({ ev: 'boot', id: id, autoplay: !!autoplay });
     },

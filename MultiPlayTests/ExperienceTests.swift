@@ -161,7 +161,7 @@ final class ExperienceTests: XCTestCase {
         let rows = carPlay.youtubeRows(songs)
         XCTAssertEqual(rows.count, 3)
         XCTAssertEqual(rows[0].text, "Canción 0")
-        XCTAssertEqual(rows[1].detailText, "YouTube", "Sin artista se muestra el origen")
+        XCTAssertEqual(rows[1].detailText, "Unlimited", "Sin artista se muestra el origen")
 
         var done = false
         rows[2].handler?(rows[2]) { done = true }

@@ -11,7 +11,7 @@ struct EqualizerView: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 20) {
                 if forYouTube {
-                    Label("Se aplica a tu música guardada. YouTube suena con su propio reproductor.", systemImage: "info.circle")
+                    Label("Se aplica a tu música guardada. Unlimited suena con su propio reproductor.", systemImage: "info.circle")
                         .font(.footnote)
                         .foregroundStyle(Theme.secondary)
                 }
