@@ -45,6 +45,7 @@ final class ListeningStats: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        Persist.flush()
         if let data = defaults.data(forKey: key),
            let saved = try? JSONDecoder().decode([String: Entry].self, from: data) {
             entries = saved
@@ -122,7 +123,7 @@ final class ListeningStats: ObservableObject {
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(entries) { defaults.set(data, forKey: key) }
+        Persist.save(entries, forKey: key, in: defaults)
     }
 }
 

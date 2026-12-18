@@ -6,7 +6,7 @@ struct RootView: View {
     @AppStorage("tab") private var tab: AppTab = .youtube
     @State private var showPlayer = false
     @ObservedObject private var activity = Activity.shared
-    @ObservedObject private var youtube = YouTubePlayer.shared
+    @ObservedObject private var status = PlayingStatus.youtube
     @ObservedObject private var driving = DrivingMode.shared
     @ObservedObject private var voice = VoiceSearch.shared
 
@@ -54,7 +54,7 @@ struct RootView: View {
     /// Avisos breves («Añadida a la cola», «No disponible…»).
     private var notice: some View {
         ZStack {
-            if let text = youtube.notice {
+            if let text = status.notice {
                 Text(text)
                     .font(.footnote.weight(.semibold))
                     .lineLimit(2)
@@ -67,7 +67,7 @@ struct RootView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: youtube.notice)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: status.notice)
     }
 }
 

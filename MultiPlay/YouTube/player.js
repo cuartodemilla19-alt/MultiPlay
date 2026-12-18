@@ -54,6 +54,8 @@
     index: -1,
     current: null,      // id de la canción pedida
     loadAt: 0,
+    reloadAt: 0,        // último empujón que recargó la canción
+    nudges: 0,          // empujones dados a la canción que no arranca
     startedAt: 0,
     stallPosted: false,
     endedFor: null,
@@ -177,6 +179,8 @@
     S.index = index;
     S.current = item.id;
     S.loadAt = now();
+    S.reloadAt = 0;
+    S.nudges = 0;
     S.startedAt = 0;
     S.stallPosted = false;
     S.endedFor = null;
@@ -276,7 +280,7 @@
     if (!(v instanceof HTMLMediaElement) || v.ended || adShowing() || !S.want) return;
     if (now() - S.selfPauseAt < 1000) return;
     var justLeft = leavingNow();
-    var loading = now() - S.loadAt < 4000;
+    var loading = now() - Math.max(S.loadAt, S.reloadAt) < 4000;
     if (!S.hold && (justLeft || loading)) {
       audioOnly(v);
       tryPlay(v);   // en el mismo instante, antes de que iOS congele la página
@@ -385,6 +389,43 @@
     return out.join(', ');
   }
 
+  /** Avisa de que ya suena en cuanto pasa (sin esperar a la siguiente comprobación). */
+  function checkStarted() {
+    if (S.startedAt || !S.current || adShowing()) return;
+    var p = player(), v = vid();
+    if (!p || !v || v.paused || v.ended || !(v.currentTime > 0)) return;
+    var data = null, state = -2;
+    try { data = p.getVideoData ? p.getVideoData() : null; state = p.getPlayerState(); } catch (e) {}
+    // Estado 1 de la canción pedida (no los últimos instantes de la anterior).
+    if (!data || data.video_id !== S.current || state !== 1) return;
+    S.startedAt = now();
+    post({ ev: 'started', id: S.current, ms: S.startedAt - S.loadAt });
+  }
+  ['playing', 'timeupdate'].forEach(function (t) {
+    // Justo después de que el reproductor de YouTube atienda el mismo aviso (y cambie su estado).
+    document.addEventListener(t, function (e) { if (e.target instanceof HTMLMediaElement) setTimeout(checkStarted, 0); }, true);
+  });
+
+  /**
+   * La canción no arranca: a veces WebKit se queda parado tras cambiar de canción (sin cargar o en
+   * pausa). En vez de esperar al reinicio completo del reproductor, se empuja antes:
+   * a los 2,5 s se pide «play»; a los 6 s se vuelve a pedir la canción. Mientras esté descargando
+   * (estado 3) no se toca.
+   */
+  function nudge(state, mine) {
+    if (!S.want || S.hold || S.startedAt || S.errorFor === S.current || adShowing()) return;
+    var waited = now() - S.loadAt, p = player();
+    if (S.nudges === 0 && waited > 2500) {
+      S.nudges = 1;
+      if (state !== 3) { play(); post({ ev: 'nudge', id: S.current, what: 'play a los 2,5 s (estado ' + state + ')' }); }
+    } else if (S.nudges === 1 && waited > 6000 && (state === -1 || state === 5 || state === 2 || !mine)) {
+      S.nudges = 2;
+      S.reloadAt = now();
+      try { p.loadVideoById({ videoId: S.current, startSeconds: 0 }); if (p.unMute) p.unMute(); } catch (e) {}
+      post({ ev: 'nudge', id: S.current, what: 'otra vez la canción a los 6 s (estado ' + state + ')' });
+    }
+  }
+
   setInterval(function () {
     readyNow();
     neutralizeAd();
@@ -401,6 +442,7 @@
       S.startedAt = now();
       post({ ev: 'started', id: S.current, ms: S.startedAt - S.loadAt });
     }
+    nudge(state, mine);
     if (mine && state === 0 && !ad) onEnded();
 
     // Canción que no se puede reproducir aquí (quitada, solo en YouTube, etc.)
@@ -420,7 +462,7 @@
       }
     }
     // Lleva demasiado sin empezar: la app decide (reintentar o saltar).
-    if (S.want && !S.startedAt && !S.stallPosted && !ad && S.errorFor !== S.current && now() - S.loadAt > 12000) {
+    if (S.want && !S.startedAt && !S.stallPosted && !ad && S.errorFor !== S.current && now() - S.loadAt > 9000) {
       S.stallPosted = true;
       post({ ev: 'stall', id: S.current, state: state, reason: 'no empieza', diag: diag() });
     }

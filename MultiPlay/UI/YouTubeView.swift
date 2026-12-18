@@ -5,7 +5,8 @@ import WebKit
 /// canciones parecidas. Todo con la interfaz de la app; el reproductor de YouTube va por debajo.
 struct YouTubeView: View {
     @Binding var showPlayer: Bool
-    @ObservedObject private var player = YouTubePlayer.shared
+    private let player = YouTubePlayer.shared
+    @ObservedObject private var status = PlayingStatus.youtube
     @ObservedObject private var library = YouTubeLibrary.shared
     @State private var query = ""
     @State private var results: [YouTubeSong] = []
@@ -109,7 +110,7 @@ struct YouTubeView: View {
                 .buttonStyle(Pressable())
                 .accessibilityLabel("Álbumes en Cover Flow")
                 Menu {
-                    Text(player.isReady ? "Reproductor listo" : "Preparando el reproductor…")
+                    Text(status.isReady ? "Reproductor listo" : "Preparando el reproductor…")
                     Button { showLog = true } label: { Label("Registro", systemImage: "doc.text") }
                     if !library.recent.isEmpty || !history.searches.isEmpty {
                         Button(role: .destructive) {
@@ -249,7 +250,7 @@ struct YouTubeView: View {
         let top = stats.topSongs
         if !top.isEmpty {
             sectionTitle("Lo que más escuchas")
-            SongShelf(songs: top, currentID: player.current?.id, onPlay: { player.play(top, startAt: $0) },
+            SongShelf(songs: top, currentID: status.currentID, onPlay: { player.play(top, startAt: $0) },
                       onAction: shelfAction)
                 .listRowInsets(EdgeInsets())
                 .plainRow()
@@ -328,7 +329,7 @@ struct YouTubeView: View {
                     .lineLimit(1)
                     .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 6, trailing: 20))
                     .plainRow()
-                SongShelf(songs: shelf.songs, currentID: player.current?.id,
+                SongShelf(songs: shelf.songs, currentID: status.currentID,
                           onPlay: { player.play(shelf.songs, startAt: $0) }, onAction: shelfAction, canHide: true)
                     .listRowInsets(EdgeInsets())
                     .plainRow()
@@ -462,8 +463,8 @@ struct YouTubeView: View {
 
     /// Tocar: suena esa canción y después otras parecidas. Con `list`, sigue con esa lista.
     private func songRow(_ song: YouTubeSong, list: [YouTubeSong]? = nil) -> some View {
-        let isCurrent = player.current?.id == song.id
-        return YouTubeRow(song: song, isCurrent: isCurrent, isPlaying: player.isPlaying,
+        let isCurrent = status.currentID == song.id
+        return YouTubeRow(song: song, isCurrent: isCurrent, isPlaying: status.isPlaying,
                           isFavorite: library.isFavorite(song)) { action in
             switch action {
             case .playNext: player.playNext(song)

@@ -267,7 +267,8 @@ func songCount(_ n: Int) -> String { n == 1 ? "1 canción" : "\(n) canciones" }
 struct PlaylistView: View {
     let listID: UUID
     @ObservedObject private var store = PlaylistStore.shared
-    @ObservedObject private var player = YouTubePlayer.shared
+    private let player = YouTubePlayer.shared
+    @ObservedObject private var status = PlayingStatus.youtube
     @Environment(\.dismiss) private var dismiss
     @State private var renaming = false
     @State private var newName = ""
@@ -300,7 +301,7 @@ struct PlaylistView: View {
                                 RemoteArtwork(url: song.thumbnailURL, size: 44, radius: 6)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(song.title).lineLimit(1)
-                                        .foregroundStyle(player.current?.id == song.id ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white))
+                                        .foregroundStyle(status.currentID == song.id ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white))
                                     Text(song.subtitle).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
                                 }
                                 Spacer()

@@ -13,6 +13,13 @@ App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 - Ecualizador de 10 bandas con 17 estilos y preamplificador para tu música guardada (botón de ajustes en la pantalla de la canción).
 - Al poner una fuente se pausa la otra. Llamadas, Siri y auriculares desconectados se respetan.
 
+### Novedades 3.6 (fluidez con YouTube)
+- Las pantallas con listas ya no se redibujan con cada segundo de la canción (antes las dos pestañas enteras se volvían a dibujar una vez por segundo con YouTube y cuatro con tu música, y unas ocho veces seguidas al tocar una canción).
+- Al tocar una canción, la orden llega primero al reproductor; el historial y los gustos se guardan en segundo plano.
+- Las canciones parecidas (radio) se piden cuando la canción ya suena, para no competir con su arranque.
+- Si una canción se queda parada al cargar, se empuja a los 2,5 s y a los 6 s (antes se esperaban 12 s para reiniciar).
+- «Ya suena» se detecta al instante, y las conexiones con YouTube se abren de antemano.
+
 ### Novedades 3.5
 - **Casete a pantalla completa**, como un aparato de verdad: ventana con la cinta de pie, teclas grandes en el lateral (PLAY se queda hundido) y en medio la pantalla LCD con la canción (título que se desplaza, artista, tiempo, vúmetro, barra para avanzar y contador). Las bobinas giran con física real (la pequeña gira más rápido, el motor arranca y frena), FF / REW mantenidos bobinan, EJECT con la cinta parada abre la puerta y deja elegir otra canción. Vibración en todos los controles. Nuevo acabado Rosa.
 - **Cover Flow más fluido**: el carrusel solo redibuja lo que se mueve, carátulas reducidas y descomprimidas fuera del hilo principal, vecinas cargadas por adelantado, efecto goma en los extremos.

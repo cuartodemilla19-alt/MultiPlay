@@ -129,12 +129,13 @@ final class YouTubePlayer: NSObject, ObservableObject {
         radioSeed = radio ? nil : "-"
         failures = 0
         wantsPlay = true
+        markCommand()
+        // Primero la orden al reproductor (trabaja en otro proceso mientras la app se actualiza).
+        send("setQueue", items(songs), -1)
+        send("playIndex", start, 0)
         isPlaying = false
         isBuffering = true
-        markCommand()
         setIndex(start)
-        send("setQueue", items(queue), -1)
-        send("playIndex", start, 0)
         armWatchdog()
     }
 
@@ -148,10 +149,10 @@ final class YouTubePlayer: NSObject, ObservableObject {
         takeOver()
         resumeAt = nil
         wantsPlay = true
-        isBuffering = true
         markCommand()
-        setIndex(position)
         send("playIndex", position, 0)
+        isBuffering = true
+        setIndex(position)
         armWatchdog()
     }
 
@@ -198,7 +199,13 @@ final class YouTubePlayer: NSObject, ObservableObject {
         duration = queue[position].duration
         YouTubeLibrary.shared.remember(queue[position])
         ListeningStats.shared.played(queue[position])
-        extendWithRadioIfNeeded()
+        // Las canciones parecidas se piden cuando ya suena (o a los pocos segundos): así no compiten
+        // con el arranque de la canción por la conexión.
+        let id = queue[position].id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, self.current?.id == id else { return }
+            self.extendWithRadioIfNeeded()
+        }
     }
 
     /// Quedan pocas canciones: se añaden otras parecidas (la «radio» de YouTube Music).
@@ -387,6 +394,9 @@ final class YouTubePlayer: NSObject, ObservableObject {
             failures = 0
             cancelWatchdog()
             if let ms = Self.number(message["ms"]) { Log.add("Suena «\(current?.title ?? "")» (\(Int(ms)) ms)") }
+            extendWithRadioIfNeeded()
+        case "nudge":
+            Log.add("«\(current?.title ?? id ?? "")» tardaba: \(message["what"] as? String ?? "empujón")")
         case "state":
             guard id == current?.id else { return }
             let playing = message["playing"] as? Bool ?? false
@@ -507,7 +517,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
             }
         }
         watchdog = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 14, execute: work)
     }
 
     private func cancelWatchdog() {

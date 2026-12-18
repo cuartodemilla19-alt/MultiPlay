@@ -313,6 +313,7 @@ final class YouTubeLibrary: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        Persist.flush()
         recent = load(recentKey)
         favorites = load(favoritesKey)
     }
@@ -350,6 +351,6 @@ final class YouTubeLibrary: ObservableObject {
     }
 
     private func save(_ songs: [YouTubeSong], _ key: String) {
-        if let data = try? JSONEncoder().encode(songs) { defaults.set(data, forKey: key) }
+        Persist.save(songs, forKey: key, in: defaults)
     }
 }

@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 struct MusicView: View {
     @Binding var showPlayer: Bool
     @ObservedObject private var library = LocalLibrary.shared
-    @ObservedObject private var player = LocalPlayer.shared
+    private let player = LocalPlayer.shared
+    @ObservedObject private var status = PlayingStatus.local
     @ObservedObject private var likes = LocalLikes.shared
     @State private var query = ""
     @State private var onlyLiked = false
@@ -36,13 +37,13 @@ struct MusicView: View {
             }
 
             ForEach(Array(list.enumerated()), id: \.element.id) { position, song in
-                SongRow(song: song, isCurrent: player.current == song, isPlaying: player.isPlaying,
+                SongRow(song: song, isCurrent: status.currentID == song.id, isPlaying: status.isPlaying,
                         isLiked: likes.ids.contains(song.id))
                     .contentShape(Rectangle())
                     .onTapGesture {
                         guard song.isPlayable else { return }
                         Theme.tap()
-                        if player.current == song { showPlayer = true } else { player.play(list, startAt: position) }
+                        if status.currentID == song.id { showPlayer = true } else { player.play(list, startAt: position) }
                     }
                     .listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 5, trailing: 16))
                     .plainRow()
