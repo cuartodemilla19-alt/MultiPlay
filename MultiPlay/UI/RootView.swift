@@ -46,9 +46,7 @@ struct RootView: View {
             .background(.ultraThinMaterial)
             .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 0.5) }
         }
-        .sheet(isPresented: $showPlayer) {
-            PlayerScreen().presentationDragIndicator(.visible)
-        }
+        .playerPresenter(isShown: $showPlayer)
         .fullScreenCover(isPresented: $driving.isOn) { DrivingView() }
         .tint(Theme.cyan)
     }

@@ -15,6 +15,7 @@ struct NowPlayingSheet<P: PlayerControls>: View {
     @ObservedObject private var sound = SoundSettings.shared
     @ObservedObject private var timer = SleepTimer.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.switchPlayerStyle) private var switchStyle
 
     /// La canción de YouTube que suena (para favoritas).
     private var youtubeSong: YouTubeSong? { (player as? YouTubePlayer)?.current }
@@ -90,7 +91,7 @@ struct NowPlayingSheet<P: PlayerControls>: View {
                     Spacer()
                     sleepMenu
                     Spacer()
-                    Button { Theme.tap(); AppSettings.shared.playerStyle = .cassette } label: {
+                    Button { Theme.tap(); switchStyle(.cassette) } label: {
                         Image(systemName: "recordingtape")
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(Theme.secondary)

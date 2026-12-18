@@ -51,7 +51,7 @@ struct SettingsView: View {
         } header: {
             Text("Apariencia")
         } footer: {
-            Text("«Casete retro»: el reproductor a pantalla completa se convierte en un reproductor de casete portátil de los 80, con la cinta girando, pantalla LCD y teclas que se hunden. Álbumes: Cover Flow, desliza las carátulas y toca la del centro para ver sus canciones.")
+            Text("«Casete retro»: el reproductor ocupa toda la pantalla como un reproductor de casete portátil de los 80. La cinta gira y se enrolla mientras suena; mantén FF o REW para avanzar o rebobinar; con la música parada, EJECT abre la puerta para elegir otra canción. Todas las teclas vibran. Álbumes: Cover Flow, desliza las carátulas y toca la del centro para ver sus canciones.")
         }
     }
 

@@ -21,6 +21,12 @@ struct YouTubeView: View {
     @State private var openList: ListRef?
     @State private var addToList: YouTubeSong?
     @State private var coverFlow = false
+    @State private var suggestions = YouTubeSearch.Suggestions()
+    @State private var suggestionsFor = ""
+
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Escribiendo algo que aún no se ha buscado: se ven sugerencias.
+    private var typing: Bool { !trimmedQuery.isEmpty && trimmedQuery != resultsFor }
 
     private struct Mood: Hashable {
         let title: String
@@ -41,6 +47,8 @@ struct YouTubeView: View {
                 if searching {
                     HStack { Spacer(); ProgressView().tint(Theme.secondary); Spacer() }
                         .padding(.vertical, 40).plainRow()
+                } else if typing {
+                    suggestionsSection
                 } else if let failed {
                     failure(failed).plainRow()
                 } else if !results.isEmpty {
@@ -59,6 +67,17 @@ struct YouTubeView: View {
         .sheet(item: $addToList) { AddToPlaylistView(song: $0) }
         .fullScreenCover(isPresented: $coverFlow) { CoverFlowView(origin: .youtube) }
         .onAppear { forYou.refreshIfStale() }
+        .task(id: query) {
+            // Sugerencias según escribes (espera a que pares un momento de teclear).
+            let q = trimmedQuery
+            guard !q.isEmpty, q != resultsFor else { return }
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            guard !Task.isCancelled else { return }
+            if let found = try? await YouTubeSearch.suggestions(q), !Task.isCancelled {
+                suggestions = found
+                suggestionsFor = q
+            }
+        }
         .onChange(of: query) { text in
             if text.trimmingCharacters(in: .whitespaces).isEmpty {
                 searchTask?.cancel()
@@ -329,6 +348,93 @@ struct YouTubeView: View {
         }
     }
 
+    // MARK: - Sugerencias
+
+    @ViewBuilder
+    private var suggestionsSection: some View {
+        let q = trimmedQuery
+        let past = Array(history.searches.filter { $0.localizedCaseInsensitiveContains(q) && $0.caseInsensitiveCompare(q) != .orderedSame }.prefix(3))
+        // Las sugerencias de una búsqueda anterior se siguen viendo hasta que llegan las nuevas.
+        let fresh = suggestionsFor.isEmpty ? YouTubeSearch.Suggestions() : suggestions
+        let texts = fresh.texts.filter { text in !past.contains { $0.caseInsensitiveCompare(text) == .orderedSame } && text.caseInsensitiveCompare(q) != .orderedSame }
+
+        suggestionRow(q, icon: "magnifyingglass", bold: true)
+        ForEach(past, id: \.self) { suggestionRow($0, icon: "clock.arrow.circlepath") }
+        ForEach(Array(texts.prefix(6)), id: \.self) { suggestionRow($0, icon: "magnifyingglass") }
+        ForEach(Array(fresh.artists.prefix(2)), id: \.self) { artist in
+            Button {
+                Theme.tap()
+                query = artist
+                runSearch(artist)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.fill")
+                        .font(.system(size: 16))
+                        .frame(width: 40, height: 40)
+                        .background(Theme.surfaceStrong, in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(artist).font(.body.weight(.semibold)).lineLimit(1)
+                        Text("Artista").font(.caption).foregroundStyle(Theme.secondary)
+                    }
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 5, trailing: 20))
+            .plainRow()
+        }
+        if !fresh.songs.isEmpty {
+            sectionTitle("Canciones")
+            ForEach(fresh.songs) { song in songRow(song, list: fresh.songs) }
+        }
+    }
+
+    /// Una sugerencia: tocarla busca; la flecha la copia al buscador para seguir escribiendo.
+    private func suggestionRow(_ text: String, icon: String, bold: Bool = false) -> some View {
+        let typed = trimmedQuery
+        let label: Text = {
+            if bold { return Text("Buscar «\(text)»").fontWeight(.semibold) }
+            if text.lowercased().hasPrefix(typed.lowercased()), typed.count < text.count {
+                return Text(String(text.prefix(typed.count))).foregroundColor(Theme.secondary)
+                    + Text(String(text.dropFirst(typed.count))).fontWeight(.semibold)
+            }
+            return Text(text)
+        }()
+        return HStack(spacing: 14) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.secondary)
+                .frame(width: 22)
+            label.lineLimit(1)
+            Spacer(minLength: 8)
+            if !bold {
+                Button {
+                    UISelectionFeedbackGenerator().selectionChanged()
+                    query = text + " "
+                } label: {
+                    Image(systemName: "arrow.up.left")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.tertiary)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Completar con «\(text)»")
+            }
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            Theme.tap()
+            query = text
+            runSearch(text)
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 10))
+        .plainRow()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
     private func sectionTitle(_ text: String) -> some View {
         sectionTitleText(text)
             .listRowInsets(EdgeInsets(top: 18, leading: 20, bottom: 6, trailing: 20))
@@ -407,6 +513,7 @@ struct YouTubeView: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 searching = false
+                resultsFor = q
                 failed = error.localizedDescription
                 Log.add("Búsqueda «\(q)» falló: \(error.localizedDescription)")
             }

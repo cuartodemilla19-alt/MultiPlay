@@ -225,6 +225,11 @@ final class ArtworkLoader {
     private let cache = NSCache<NSString, UIImage>()
     private let work = DispatchQueue(label: "prisma.artwork", qos: .utility)
 
+    func cached(_ song: Song?) -> UIImage? {
+        guard let song else { return nil }
+        return cache.object(forKey: song.id as NSString)
+    }
+
     func image(for song: Song?) async -> UIImage? {
         guard let song else { return nil }
         if let hit = cache.object(forKey: song.id as NSString) { return hit }
@@ -247,13 +252,13 @@ final class ArtworkLoader {
         guard let metadata = try? await asset.load(.commonMetadata),
               let item = metadata.first(where: { $0.commonKey == .commonKeyArtwork }),
               let data = try? await item.load(.dataValue) else { return nil }
-        return UIImage(data: data)
+        return ImageDecoding.decode(data, maxPixels: 700)
     }
 
     private static func libraryArtwork(_ pid: UInt64) -> UIImage? {
         let query = MPMediaQuery.songs()
         query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: pid),
                                                           forProperty: MPMediaItemPropertyPersistentID))
-        return query.items?.first?.artwork?.image(at: CGSize(width: 600, height: 600))
+        return query.items?.first?.artwork?.image(at: CGSize(width: 600, height: 600))?.preparingForDisplay()
     }
 }

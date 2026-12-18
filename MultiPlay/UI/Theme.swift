@@ -28,6 +28,13 @@ struct Artwork: View {
     var radius: CGFloat = 8
     @State private var image: UIImage?
 
+    init(song: Song?, size: CGFloat, radius: CGFloat = 8) {
+        self.song = song
+        self.size = size
+        self.radius = radius
+        _image = State(initialValue: ArtworkLoader.shared.cached(song))
+    }
+
     var body: some View {
         ZStack {
             if let image {
@@ -42,6 +49,7 @@ struct Artwork: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .task(id: song?.id) {
+            if let hit = ArtworkLoader.shared.cached(song) { image = hit; return }
             image = nil
             image = await ArtworkLoader.shared.image(for: song)
         }

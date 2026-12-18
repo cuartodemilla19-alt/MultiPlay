@@ -32,7 +32,7 @@ final class AppSettings: ObservableObject {
 
     /// Acabado del reproductor de casete.
     enum CassetteFinish: String, CaseIterable, Identifiable {
-        case silver, graphite, blue, red
+        case silver, graphite, blue, red, pink
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -40,6 +40,7 @@ final class AppSettings: ObservableObject {
             case .graphite: return "Grafito"
             case .blue: return "Azul"
             case .red: return "Rojo"
+            case .pink: return "Rosa"
             }
         }
     }

@@ -13,6 +13,11 @@ App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 - Ecualizador de 10 bandas con 17 estilos y preamplificador para tu música guardada (botón de ajustes en la pantalla de la canción).
 - Al poner una fuente se pausa la otra. Llamadas, Siri y auriculares desconectados se respetan.
 
+### Novedades 3.5
+- **Casete a pantalla completa**, como un aparato de verdad: ventana con la cinta de pie, teclas grandes en el lateral (PLAY se queda hundido) y en medio la pantalla LCD con la canción (título que se desplaza, artista, tiempo, vúmetro, barra para avanzar y contador). Las bobinas giran con física real (la pequeña gira más rápido, el motor arranca y frena), FF / REW mantenidos bobinan, EJECT con la cinta parada abre la puerta y deja elegir otra canción. Vibración en todos los controles. Nuevo acabado Rosa.
+- **Cover Flow más fluido**: el carrusel solo redibuja lo que se mueve, carátulas reducidas y descomprimidas fuera del hilo principal, vecinas cargadas por adelantado, efecto goma en los extremos.
+- **Sugerencias mientras escribes** en YouTube: búsquedas propuestas, artistas y canciones que suenan con un toque.
+
 ### Novedades 3.4
 - **Cover Flow**: tus álbumes como carátulas en 3D con reflejo (botón de las carátulas en Música y YouTube, o Ajustes → Apariencia). Desliza para pasar, toca la del centro para darle la vuelta y ver sus canciones. Tu música se agrupa por la etiqueta de álbum (o la carpeta); YouTube, por el álbum de tus Me gusta, listas y lo escuchado.
 - **Vista casete retro**: el reproductor a pantalla completa como un reproductor de casete portátil: la cinta gira mientras suena y sus bobinas se vacían y se llenan según avanza la canción; pantalla LCD (pista, tiempo, barra para avanzar), teclas mecánicas (PLAY se queda hundido), contador de cinta, volumen y cuatro acabados. Se activa con el icono de la cinta en el reproductor o en Ajustes → Apariencia.

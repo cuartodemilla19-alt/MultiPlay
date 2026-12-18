@@ -103,6 +103,67 @@ enum YouTubeSearch {
                            thumbnail: thumb)
     }
 
+    // MARK: - Sugerencias mientras escribes
+
+    /// Lo que YouTube Music propone para un texto a medio escribir: búsquedas, artistas y canciones.
+    struct Suggestions: Equatable {
+        var texts: [String] = []
+        var artists: [String] = []
+        var songs: [YouTubeSong] = []
+        var isEmpty: Bool { texts.isEmpty && artists.isEmpty && songs.isEmpty }
+    }
+
+    static func suggestions(_ input: String) async throws -> Suggestions {
+        let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return Suggestions() }
+        let json = try await music("music/get_search_suggestions", body: ["input": q])
+        return parseSuggestions(json)
+    }
+
+    static func parseSuggestions(_ json: Any) -> Suggestions {
+        var result = Suggestions()
+        collect(json, key: "searchSuggestionRenderer") { r in
+            let text = ((dig(r, "suggestion", "runs") as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined()
+            if !text.isEmpty, !result.texts.contains(text) { result.texts.append(text) }
+        }
+        collect(json, key: "musicResponsiveListItemRenderer") { r in
+            let columns = (r["flexColumns"] as? [[String: Any]] ?? []).map { column -> [[String: Any]] in
+                (dig(column, "musicResponsiveListItemFlexColumnRenderer", "text", "runs") as? [[String: Any]]) ?? []
+            }
+            func text(_ i: Int) -> String {
+                columns.indices.contains(i) ? columns[i].compactMap { $0["text"] as? String }.joined() : ""
+            }
+            let title = text(0)
+            guard !title.isEmpty else { return }
+            let watchID = (dig(r, "navigationEndpoint", "watchEndpoint", "videoId") as? String)
+                ?? (dig(r, "playlistItemData", "videoId") as? String)
+                ?? (columns.first?.first).flatMap { dig($0, "navigationEndpoint", "watchEndpoint", "videoId") as? String }
+            let parts = text(1).components(separatedBy: "•")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if let id = watchID, isValidID(id) {
+                // «Canción • Artista • 551 M reproducciones» y el álbum en la tercera columna
+                let noise = ["reproducciones", "visualizaciones", "plays", "views", "usuarios"]
+                let typeLabels: Set<String> = ["Canción", "Song", "Vídeo", "Video", "Episodio", "Episode"]
+                let info = parts.filter { part in !typeLabels.contains(part) && !noise.contains { part.lowercased().contains($0) } }
+                var duration: Double = 0
+                if let last = info.last, let d = parseDuration(last) { duration = d }
+                let thumbs = dig(r, "thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails") as? [[String: Any]] ?? []
+                let thumb = (thumbs.last?["url"] as? String).map { upscale($0) } ?? "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"
+                let song = YouTubeSong(id: id, title: title, artist: info.first ?? "", album: text(2),
+                                       duration: duration, thumbnail: thumb)
+                if !result.songs.contains(where: { $0.id == id }) { result.songs.append(song) }
+            } else {
+                // Artista («148 M usuarios mensuales»); los álbumes y listas («Álbum • …») no se proponen.
+                let kinds = ["Álbum", "Album", "EP", "Sencillo", "Single", "Lista", "Playlist", "Episodio", "Podcast", "Vídeo", "Video"]
+                if !kinds.contains(where: { parts.first == $0 }), !result.artists.contains(title) {
+                    result.artists.append(title)
+                }
+            }
+        }
+        return result
+    }
+
     // MARK: - Radio de una canción (canciones parecidas, como en YouTube Music)
 
     static func radio(for videoID: String) async throws -> [YouTubeSong] {

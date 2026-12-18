@@ -1,246 +1,443 @@
 import MediaPlayer
+import QuartzCore
 import SwiftUI
+
+// MARK: - Vibraciones
+
+/// Respuestas hápticas del reproductor de casete: cada tecla «suena» al tacto.
+enum Haptics {
+    private static let rigid = UIImpactFeedbackGenerator(style: .rigid)
+    private static let heavy = UIImpactFeedbackGenerator(style: .heavy)
+    private static let light = UIImpactFeedbackGenerator(style: .light)
+    private static let soft = UIImpactFeedbackGenerator(style: .soft)
+    private static let selection = UISelectionFeedbackGenerator()
+
+    static func prepare() { rigid.prepare(); heavy.prepare(); selection.prepare() }
+    /// Tecla que baja.
+    static func keyDown() { rigid.impactOccurred(intensity: 0.95); rigid.prepare() }
+    /// Tecla que sube.
+    static func keyUp() { light.impactOccurred(intensity: 0.45) }
+    /// PLAY que se engancha abajo / cinta que entra.
+    static func latch() { heavy.impactOccurred(intensity: 1); heavy.prepare() }
+    /// Botón pequeño.
+    static func button() { rigid.impactOccurred(intensity: 0.6); rigid.prepare() }
+    /// Cada segmento de la barra, cada paso al bobinar.
+    static func tick() { selection.selectionChanged(); selection.prepare() }
+    static func wind() { soft.impactOccurred(intensity: 0.55) }
+    /// Puerta que se abre (expulsar).
+    static func eject() {
+        heavy.impactOccurred(intensity: 0.8)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { rigid.impactOccurred(intensity: 0.5) }
+    }
+}
+
+// MARK: - Motor de las bobinas
+
+/// Hace girar las bobinas como en un casete de verdad: la cinta avanza a velocidad constante, así que
+/// la bobina pequeña gira más deprisa que la grande; el motor arranca y frena poco a poco, y al
+/// bobinar (FF / REW) va mucho más rápido.
+final class ReelMotor: ObservableObject {
+    struct Angles: Equatable { var left = 0.0, right = 0.0 }
+
+    @Published private(set) var angles = Angles()
+    var playing = false { didSet { wake() } }
+    /// +1 avance rápido, −1 rebobinado, 0 nada.
+    var winding = 0.0 { didSet { wake() } }
+    /// Cuánto se ha escuchado (0…1): reparte la cinta entre las dos bobinas.
+    var progress = 0.0
+
+    /// Radios en «unidades de bobina»: eje vacío y bobina llena.
+    static let hub = 0.4, full = 1.0
+    /// Velocidad de la cinta al reproducir (≈ 1 vuelta por segundo con la bobina vacía).
+    static let playSpeed = hub * 2 * Double.pi * 1.0
+
+    private var speed = 0.0
+    private var last: CFTimeInterval = 0
+    private var link: CADisplayLink?
+
+    static func radii(_ progress: Double) -> (left: Double, right: Double) {
+        let p = min(max(progress, 0), 1)
+        let span = full * full - hub * hub
+        return (sqrt(hub * hub + (1 - p) * span), sqrt(hub * hub + p * span))
+    }
+
+    func start() {
+        guard link == nil else { return }
+        let link = CADisplayLink(target: Ticker(self), selector: #selector(Ticker.step(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        wake()
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+
+    private func wake() {
+        last = 0
+        link?.isPaused = false
+    }
+
+    fileprivate func step(_ link: CADisplayLink) {
+        let dt = last == 0 ? 1.0 / 60 : min(link.timestamp - last, 0.1)
+        last = link.timestamp
+        let target = (playing ? Self.playSpeed : 0) + winding * Self.playSpeed * 10
+        let lag = winding != 0 ? 0.30 : 0.14          // el motor tarda un poco en arrancar y en parar
+        speed += (target - speed) * min(1, dt / lag)
+        if target == 0 && abs(speed) < 0.002 {
+            speed = 0
+            link.isPaused = true                      // parado: no gasta batería
+            return
+        }
+        let r = Self.radii(progress)
+        let toDegrees = 180 / Double.pi
+        var next = angles
+        next.left = (next.left + speed / r.left * dt * toDegrees).truncatingRemainder(dividingBy: 360)
+        next.right = (next.right + speed / r.right * dt * toDegrees).truncatingRemainder(dividingBy: 360)
+        angles = next
+    }
+
+    /// CADisplayLink retiene a su destino: este intermediario evita que el motor no se libere nunca.
+    private final class Ticker: NSObject {
+        weak var motor: ReelMotor?
+        init(_ motor: ReelMotor) { self.motor = motor }
+        @objc func step(_ link: CADisplayLink) {
+            guard let motor else { link.invalidate(); return }
+            motor.step(link)
+        }
+    }
+}
+
+// MARK: - Acabados
 
 /// Colores de cada acabado del reproductor de casete.
 struct CassetteSkin {
     let top: Color
     let bottom: Color
     let ink: Color
-    let key: Color
+    let panel: Color
+    let keyFace: Color
+    let keyInk: Color
     let stripe: Color
 
     init(_ finish: AppSettings.CassetteFinish) {
         switch finish {
         case .silver:
-            top = Color(red: 0.86, green: 0.87, blue: 0.89); bottom = Color(red: 0.60, green: 0.61, blue: 0.64)
-            ink = Color(white: 0.16); key = Color(white: 0.78); stripe = Color(red: 0.95, green: 0.45, blue: 0.15)
+            top = Color(red: 0.84, green: 0.85, blue: 0.87); bottom = Color(red: 0.62, green: 0.63, blue: 0.66)
+            ink = Color(white: 0.15); panel = Color(white: 0.74); keyFace = Color(white: 0.93); keyInk = Color(white: 0.2)
+            stripe = Color(red: 0.95, green: 0.45, blue: 0.15)
         case .graphite:
-            top = Color(white: 0.27); bottom = Color(white: 0.11)
-            ink = Color(white: 0.85); key = Color(white: 0.20); stripe = Color(red: 1.0, green: 0.70, blue: 0.20)
+            top = Color(white: 0.25); bottom = Color(white: 0.10)
+            ink = Color(white: 0.86); panel = Color(white: 0.17); keyFace = Color(white: 0.30); keyInk = Color(white: 0.9)
+            stripe = Color(red: 1.0, green: 0.70, blue: 0.20)
         case .blue:
-            top = Color(red: 0.22, green: 0.40, blue: 0.70); bottom = Color(red: 0.09, green: 0.18, blue: 0.40)
-            ink = .white; key = Color(red: 0.15, green: 0.28, blue: 0.52); stripe = Color(red: 1.0, green: 0.82, blue: 0.25)
+            top = Color(red: 0.20, green: 0.45, blue: 0.75); bottom = Color(red: 0.08, green: 0.22, blue: 0.47)
+            ink = .white; panel = Color(red: 0.80, green: 0.85, blue: 0.90); keyFace = Color(white: 0.94); keyInk = Color(white: 0.2)
+            stripe = Color(red: 1.0, green: 0.80, blue: 0.25)
         case .red:
-            top = Color(red: 0.78, green: 0.18, blue: 0.17); bottom = Color(red: 0.45, green: 0.07, blue: 0.08)
-            ink = .white; key = Color(red: 0.58, green: 0.11, blue: 0.11); stripe = Color(white: 0.95)
+            top = Color(red: 0.80, green: 0.17, blue: 0.17); bottom = Color(red: 0.46, green: 0.06, blue: 0.08)
+            ink = .white; panel = Color(white: 0.16); keyFace = Color(white: 0.24); keyInk = .white
+            stripe = Color(white: 0.95)
+        case .pink:
+            top = Color(red: 0.93, green: 0.22, blue: 0.55); bottom = Color(red: 0.66, green: 0.08, blue: 0.36)
+            ink = .white; panel = Color(white: 0.93); keyFace = Color(red: 0.35, green: 0.42, blue: 0.95); keyInk = .white
+            stripe = Color(red: 0.25, green: 0.85, blue: 0.95)
         }
     }
 
+    static let playLit = Color(red: 0.98, green: 0.62, blue: 0.10)
     static let lcdText = Color(red: 1.0, green: 0.74, blue: 0.28)
-    static let lcdBack = Color(red: 0.07, green: 0.08, blue: 0.06)
+    static let lcdBack = Color(red: 0.06, green: 0.07, blue: 0.05)
 }
 
-/// Reproductor retro tipo walkman: una cinta que gira mientras suena, pantalla LCD,
-/// teclas mecánicas (el PLAY se queda hundido) y contador de cinta.
+// MARK: - El reproductor
+
+/// Reproductor retro tipo walkman a pantalla completa: la cinta gira mientras suena (y se bobina de
+/// verdad con FF / REW mantenidos), pantalla LCD con los datos de la canción, teclas mecánicas en el
+/// lateral (PLAY se queda hundido) y vibración en todos los controles.
 struct CassettePlayerView<P: PlayerControls>: View {
     @ObservedObject var player: P
     @ObservedObject private var settings = AppSettings.shared
-    @ObservedObject private var likes = LocalLikes.shared
-    @ObservedObject private var library = YouTubeLibrary.shared
+    @StateObject private var motor = ReelMotor()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.switchPlayerStyle) private var switchStyle
     @State private var scrub: Double?
+    @State private var lastSegment = -1
     @State private var showQueue = false
     @State private var showSound = false
+    @State private var ejecting = false
+    @State private var pull: CGFloat = 0
 
     private var skin: CassetteSkin { CassetteSkin(settings.cassetteFinish) }
     private var isYouTube: Bool { player is YouTubePlayer }
-    /// Contador de cinta: segundos (de 000 a 999).
+    private var progress: Double {
+        guard player.duration > 0 else { return 0 }
+        let value = (scrub ?? player.elapsed) / player.duration
+        return value.isFinite ? min(max(value, 0), 1) : 0
+    }
     private var counter: Int {
         let seconds = scrub ?? player.elapsed
         return seconds.isFinite ? Int(max(seconds, 0)) % 1000 : 0
     }
 
-    private var progress: Double {
-        guard player.duration > 0 else { return 0 }
-        return min(max((scrub ?? player.elapsed) / player.duration, 0), 1)
-    }
-
     var body: some View {
         GeometryReader { geo in
-            let inner = geo.size.width - 32 - 36
-            let windowHeight = min(inner * 0.62, geo.size.height * 0.29)
-            VStack(spacing: 0) {
-                topBar
-                Spacer(minLength: 8)
-                device(inner: inner, windowHeight: windowHeight)
-                    .padding(.horizontal, 16)
-                Spacer(minLength: 8)
-                accessories
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 10)
+            let keysWidth: CGFloat = min(84, geo.size.width * 0.21)
+            let doorWidth = geo.size.width - 32 - keysWidth - 12
+            let doorHeight = max(geo.size.height - 330, 200)
+            VStack(spacing: 12) {
+                header
+                HStack(alignment: .top, spacing: 12) {
+                    door(width: doorWidth, height: doorHeight)
+                    sideKeys(height: doorHeight).frame(width: keysWidth)
+                }
+                lcd
+                volume
+                smallButtons
             }
-            .frame(width: geo.size.width, height: geo.size.height)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .background {
-            ZStack {
-                Color(white: 0.05)
-                RadialGradient(colors: [skin.top.opacity(0.35), .clear], center: .top, startRadius: 20, endRadius: 520)
-            }
-            .ignoresSafeArea()
-        }
+        .background { DeviceBody(skin: skin) }
+        .offset(y: pull)
         .sheet(isPresented: $showQueue) { QueueView(player: player) }
         .sheet(isPresented: $showSound) { EqualizerView(forYouTube: isYouTube) }
         .preferredColorScheme(.dark)
+        .onAppear {
+            Haptics.prepare()
+            motor.progress = progress
+            motor.playing = player.isPlaying
+            motor.start()
+        }
+        .onDisappear { motor.stop() }
+        .onChange(of: player.isPlaying) { playing in motor.playing = playing }
+        .onChange(of: progress) { value in motor.progress = value }
+        .onChange(of: player.nowTitle) { _ in Haptics.latch() }   // entra otra cinta
     }
 
-    // MARK: - Partes
+    // MARK: Cabecera
 
-    private var topBar: some View {
-        HStack {
-            Button { Theme.tap(); dismiss() } label: {
+    private var header: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Button { Haptics.button(); dismiss() } label: {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 38, height: 38)
-                    .background(Theme.surfaceStrong, in: Circle())
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(skin.ink)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Color.black.opacity(0.18)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
             }
             .accessibilityLabel("Cerrar")
-            Spacer()
-            Text(player.sourceLabel.uppercased())
-                .font(.caption2.weight(.semibold)).tracking(1.2)
-                .foregroundStyle(Theme.secondary)
-            Spacer()
-            Button {
-                Theme.tap()
-                settings.playerStyle = .modern
-            } label: {
-                Label("Moderno", systemImage: "rectangle.portrait")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10).frame(height: 32)
-                    .background(Theme.surfaceStrong, in: Capsule())
-            }
-            .accessibilityLabel("Volver a la vista moderna")
-        }
-        .buttonStyle(Pressable())
-        .padding(.horizontal, 18)
-        .padding(.top, 14)
-    }
-
-    private func device(inner: CGFloat, windowHeight: CGFloat) -> some View {
-        VStack(spacing: 14) {
-            // Marca y piloto
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text("PRISMA")
-                    .font(.system(size: 20, weight: .black, design: .rounded)).italic()
-                Text("STEREO CASSETTE PLAYER")
+                    .font(.system(size: 30, weight: .black, design: .rounded)).italic()
+                    .tracking(2)
+                    .foregroundStyle(skin.ink)
+                    .shadow(color: .white.opacity(0.35), radius: 0, x: 0, y: 1)
+                    .shadow(color: .black.opacity(0.35), radius: 0, x: 0, y: -1)
+                Text("STEREO CASSETTE PLAYER · AUTO REVERSE")
                     .font(.system(size: 8, weight: .bold)).tracking(1)
-                    .opacity(0.7)
-                Spacer()
+                    .foregroundStyle(skin.ink.opacity(0.7))
+            }
+            Spacer()
+            VStack(spacing: 3) {
                 Circle()
-                    .fill(player.isPlaying ? Color.green : Color(white: 0.3))
-                    .frame(width: 7, height: 7)
-                    .shadow(color: player.isPlaying ? .green : .clear, radius: 4)
-                Text("PLAY").font(.system(size: 8, weight: .bold)).opacity(0.7)
+                    .fill(player.isPlaying ? Color.green : Color(white: 0.25))
+                    .frame(width: 8, height: 8)
+                    .shadow(color: player.isPlaying ? .green : .clear, radius: 5)
+                Text("BATT").font(.system(size: 7, weight: .heavy)).foregroundStyle(skin.ink.opacity(0.7))
             }
-            .foregroundStyle(skin.ink)
-
-            // Compartimento de la cinta (al cambiar de canción, la cinta sale y entra otra)
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.black.opacity(0.88))
-                CassetteTape(title: player.nowTitle.isEmpty ? "Sin cinta" : player.nowTitle,
-                             artist: player.nowArtist, side: player.trackNumber % 2 == 0 ? "B" : "A",
-                             progress: progress, playing: player.isPlaying, stripe: skin.stripe)
-                    .frame(width: windowHeight * 0.86 * 1.56, height: windowHeight * 0.86)
-                    .id(player.nowTitle)
-                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
-                                            removal: .move(edge: .top).combined(with: .opacity)))
-                // Cristal
-                LinearGradient(colors: [.white.opacity(0.16), .clear, .white.opacity(0.05)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .allowsHitTesting(false)
-            }
-            .frame(width: inner, height: windowHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.black.opacity(0.6), lineWidth: 2))
-            .animation(.spring(response: 0.55, dampingFraction: 0.85), value: player.nowTitle)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(player.hasTrack ? "\(player.nowTitle), \(player.nowArtist)" : "Sin canción")
-
-            // Contador de cinta y autorreverse
-            HStack(spacing: 8) {
-                Text("COUNTER").font(.system(size: 8, weight: .bold)).opacity(0.7)
-                TapeCounter(value: counter)
-                Spacer()
-                Image(systemName: player.repeatMode == .off ? "arrow.left.arrow.right" : "arrow.triangle.2.circlepath")
-                    .font(.system(size: 10, weight: .bold))
-                    .opacity(player.repeatMode == .off ? 0.35 : 1)
-                Text(player.repeatMode == .one ? "REPEAT 1" : "AUTO REVERSE")
-                    .font(.system(size: 8, weight: .bold))
-                    .opacity(player.repeatMode == .off ? 0.35 : 0.9)
-            }
-            .foregroundStyle(skin.ink)
-
-            lcd
-
-            // Teclas
-            HStack(spacing: 10) {
-                key("backward.fill", "REW", label: "Anterior") { player.previous() }
-                key(player.isPlaying ? "pause.fill" : "play.fill", "PLAY", label: player.isPlaying ? "Pausa" : "Reproducir",
-                    latched: player.isPlaying) { player.toggle() }
-                key("forward.fill", "FF", label: "Siguiente") { player.next() }
-                key("stop.fill", "STOP", label: "Parar") {
-                    if player.isPlaying { player.toggle() }
-                    player.seek(to: 0)
-                }
-            }
-
-            // Volumen del iPhone
-            HStack(spacing: 10) {
-                Text("VOL").font(.system(size: 9, weight: .heavy)).foregroundStyle(skin.ink.opacity(0.8))
-                SystemVolume(tint: UIColor(skin.stripe))
-                    .frame(height: 30)
-            }
+            .accessibilityHidden(true)
         }
-        .padding(18)
-        .background {
-            ZStack {
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .fill(LinearGradient(colors: [skin.top, skin.bottom], startPoint: .top, endPoint: .bottom))
-                BrushedMetal()
-                    .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .stroke(LinearGradient(colors: [.white.opacity(0.5), .black.opacity(0.4)], startPoint: .top, endPoint: .bottom),
-                            lineWidth: 1.5)
-            }
-            .shadow(color: .black.opacity(0.6), radius: 24, y: 14)
-        }
-        .animation(.easeInOut(duration: 0.3), value: settings.cassetteFinish)
+        .contentShape(Rectangle())
+        // Desliza la cabecera hacia abajo para cerrar.
+        .gesture(DragGesture(minimumDistance: 12)
+            .onChanged { value in pull = max(value.translation.height, 0) * 0.6 }
+            .onEnded { value in
+                if value.translation.height > 110 { Haptics.button(); dismiss() }
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { pull = 0 }
+            })
     }
 
-    /// Pantalla LCD: pista, estado, tiempo, barra por segmentos (tócala o arrástrala para avanzar) e indicadores.
+    // MARK: Compartimento de la cinta
+
+    private func door(width: CGFloat, height: CGFloat) -> some View {
+        let inner = CGSize(width: width - 28, height: height - 44)
+        // La cinta va en vertical: su lado largo ocupa el alto de la ventana.
+        let long = min(inner.height, inner.width * 1.58)
+        let short = long / 1.58
+        return ZStack {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(LinearGradient(colors: [Color(white: 0.02), Color(white: 0.10)], startPoint: .top, endPoint: .bottom))
+            CassetteTape(title: player.nowTitle.isEmpty ? "Sin cinta" : player.nowTitle,
+                         artist: player.nowArtist,
+                         side: player.trackNumber % 2 == 0 ? "B" : "A",
+                         progress: progress, stripe: skin.stripe, motor: motor)
+                .frame(width: long, height: short)
+                .rotationEffect(.degrees(-90))
+                .frame(width: short, height: long)
+                .offset(y: ejecting ? -height * 0.07 : 0)
+                .id(player.nowTitle)
+                .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                        removal: .move(edge: .top).combined(with: .opacity)))
+            // Cristal ahumado con reflejos
+            ZStack {
+                LinearGradient(colors: [.white.opacity(0.13), .clear, .clear, .white.opacity(0.05)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                LinearGradient(colors: [.clear, .white.opacity(0.10), .clear],
+                               startPoint: UnitPoint(x: 0.1, y: 0), endPoint: UnitPoint(x: 0.5, y: 0.35))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .allowsHitTesting(false)
+            VStack {
+                Spacer()
+                Text(ejecting ? "▲ OPEN" : "◀ STOP / EJECT")
+                    .font(.system(size: 8, weight: .heavy)).tracking(1)
+                    .foregroundStyle(.white.opacity(0.35))
+                    .padding(.bottom, 8)
+            }
+            ForEach(0..<4, id: \.self) { corner in
+                Screw().frame(width: 8, height: 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: Alignment(horizontal: corner % 2 == 0 ? .leading : .trailing,
+                                                vertical: corner < 2 ? .top : .bottom))
+                    .padding(7)
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .stroke(LinearGradient(colors: [.black.opacity(0.7), .white.opacity(0.35)], startPoint: .top, endPoint: .bottom), lineWidth: 3))
+        .rotation3DEffect(.degrees(ejecting ? 16 : 0), axis: (x: 1, y: 0, z: 0), anchor: .bottom, perspective: 0.5)
+        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: player.nowTitle)
+        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: ejecting)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(player.hasTrack ? "Cinta: \(player.nowTitle), \(player.nowArtist)" : "Sin cinta")
+    }
+
+    // MARK: Teclas del lateral
+
+    private func sideKeys(height: CGFloat) -> some View {
+        let keyHeight = (height - 22 - 3 * 10) / 4
+        return VStack(spacing: 10) {
+            SideKey(face: player.isPlaying ? CassetteSkin.playLit : skin.keyFace, ink: player.isPlaying ? .black : skin.keyInk,
+                    latched: player.isPlaying, height: keyHeight, label: player.isPlaying ? "Pausa" : "Reproducir",
+                    onTap: {
+                        let willPlay = !player.isPlaying
+                        player.toggle()
+                        if willPlay { Haptics.latch() }
+                    }) {
+                keyLabel(player.isPlaying ? "pause.fill" : "play.fill", "PLAY")
+            }
+            SideKey(face: skin.keyFace, ink: skin.keyInk, height: keyHeight, label: "Siguiente. Mantén para avanzar",
+                    onTap: { player.next() },
+                    onHoldStep: { wind(+1) }, onHoldEnd: { motor.winding = 0 }) {
+                keyLabel("forward.fill", "FF")
+            }
+            SideKey(face: skin.keyFace, ink: skin.keyInk, height: keyHeight, label: "Anterior. Mantén para rebobinar",
+                    onTap: { player.previous() },
+                    onHoldStep: { wind(-1) }, onHoldEnd: { motor.winding = 0 }) {
+                keyLabel("backward.fill", "REW")
+            }
+            SideKey(face: skin.keyFace, ink: skin.keyInk, height: keyHeight, label: player.isPlaying ? "Parar" : "Expulsar",
+                    onTap: stopOrEject) {
+                keyLabel(player.isPlaying ? "stop.fill" : "eject.fill", player.isPlaying ? "STOP" : "EJECT")
+            }
+        }
+        .padding(.vertical, 11)
+        .padding(.horizontal, 8)
+        .frame(height: height)
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(LinearGradient(colors: [skin.panel.opacity(0.95), skin.panel.opacity(0.75)], startPoint: .leading, endPoint: .trailing))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.black.opacity(0.35), lineWidth: 1.5))
+                .shadow(color: .black.opacity(0.35), radius: 6, x: -2, y: 3)
+        }
+    }
+
+    private func keyLabel(_ symbol: String, _ caption: String) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 20, weight: .heavy))
+            Text(caption).font(.system(size: 8, weight: .heavy)).tracking(0.8)
+        }
+    }
+
+    /// Bobinar: la cinta corre deprisa y la canción avanza o retrocede a saltos.
+    private func wind(_ direction: Double) {
+        if motor.winding != direction {
+            motor.winding = direction
+            Haptics.wind()
+        }
+        let total = player.duration
+        guard total > 0 else { return }
+        let target = min(max(player.elapsed + direction * 6, 0), max(total - 1, 0))
+        player.seek(to: target)
+        Haptics.tick()
+    }
+
+    private func stopOrEject() {
+        if player.isPlaying {
+            player.toggle()
+            player.seek(to: 0)
+        } else {
+            // Con la cinta parada, EJECT abre la puerta y deja elegir otra cinta (la cola).
+            Haptics.eject()
+            ejecting = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                ejecting = false
+                showQueue = true
+            }
+        }
+    }
+
+    // MARK: Pantalla LCD (los datos de la canción)
+
     private var lcd: some View {
         let total = max(player.duration, 0)
         let now = scrub ?? player.elapsed
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
                 Text(player.trackCount > 0 ? String(format: "TRK %02ld/%02ld", player.trackNumber, player.trackCount) : "TRK --")
+                Text(isYouTube ? "YT" : "TAPE").opacity(player.hasTrack ? 1 : 0.2)
                 Spacer()
                 Text(!player.hasTrack ? "■ STOP" : player.isPlaying ? "▶ PLAY" : (player.isBuffering ? "… LOAD" : "❚❚ PAUSE"))
             }
             .font(.system(size: 11, weight: .bold, design: .monospaced))
-            Text(player.nowTitle.isEmpty ? "INSERTA UNA CINTA" : player.nowTitle.uppercased())
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+            Marquee(text: player.nowTitle.isEmpty ? "INSERTA UNA CINTA" : player.nowTitle.uppercased(),
+                    font: .system(size: 17, weight: .bold, design: .monospaced), active: player.isPlaying)
+                .frame(height: 22)
+            Text(player.nowArtist.isEmpty ? " " : player.nowArtist.uppercased())
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .lineLimit(1)
-            HStack(alignment: .firstTextBaseline) {
-                Text(Theme.time(now)).font(.system(size: 26, weight: .bold, design: .monospaced))
-                Spacer()
-                Text("-" + Theme.time(max(total - now, 0))).font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .opacity(0.8)
+            HStack(alignment: .center, spacing: 10) {
+                Text(Theme.time(now)).font(.system(size: 24, weight: .bold, design: .monospaced))
+                LevelMeter(active: player.isPlaying)
+                    .frame(height: 18)
+                Text("-" + Theme.time(max(total - now, 0))).font(.system(size: 11, weight: .semibold, design: .monospaced))
             }
             SegmentBar(value: progress, color: CassetteSkin.lcdText)
-                .frame(height: 10)
-                .padding(.vertical, 6)   // más fácil de tocar
+                .frame(height: 9)
+                .padding(.vertical, 5)
                 .overlay {
                     GeometryReader { bar in
                         Color.clear.contentShape(Rectangle())
                             .gesture(DragGesture(minimumDistance: 0)
                                 .onChanged { value in
                                     guard total > 0 else { return }
-                                    scrub = total * Double(min(max(value.location.x / bar.size.width, 0), 1))
+                                    let fraction = Double(min(max(value.location.x / max(bar.size.width, 1), 0), 1))
+                                    scrub = total * fraction
+                                    let segment = Int(fraction * 28)
+                                    if segment != lastSegment { lastSegment = segment; Haptics.tick() }
                                 }
                                 .onEnded { _ in
-                                    if let target = scrub { player.seek(to: target) }
+                                    if let target = scrub { player.seek(to: target); Haptics.button() }
                                     scrub = nil
+                                    lastSegment = -1
                                 })
                     }
                 }
@@ -254,194 +451,479 @@ struct CassettePlayerView<P: PlayerControls>: View {
                 indicator("SHUF", on: player.shuffle)
                 indicator(player.repeatMode == .one ? "RPT1" : "RPT", on: player.repeatMode != .off)
                 indicator("♥", on: player.isLiked)
+                indicator(motor.winding > 0 ? "FF ▶▶" : "◀◀ REW", on: motor.winding != 0)
                 Spacer()
-                indicator(isYouTube ? "YT" : "TAPE", on: player.hasTrack)
+                Text("CNT").font(.system(size: 9, weight: .heavy, design: .monospaced)).opacity(0.6)
+                TapeCounter(value: counter)
             }
         }
         .foregroundStyle(CassetteSkin.lcdText)
         .shadow(color: CassetteSkin.lcdText.opacity(0.45), radius: 3)
         .padding(12)
-        .background(CassetteSkin.lcdBack, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.black.opacity(0.7), lineWidth: 3))
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(CassetteSkin.lcdBack)
+                .overlay(LinearGradient(colors: [.white.opacity(0.06), .clear], startPoint: .top, endPoint: .center)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous)))
+        }
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .stroke(LinearGradient(colors: [.black.opacity(0.8), .white.opacity(0.3)], startPoint: .top, endPoint: .bottom), lineWidth: 3))
     }
-
 
     private func indicator(_ text: String, on: Bool) -> some View {
         Text(text)
             .font(.system(size: 10, weight: .heavy, design: .monospaced))
-            .opacity(on ? 1 : 0.18)
+            .opacity(on ? 1 : 0.16)
     }
 
-    private func key(_ symbol: String, _ caption: String, label: String, latched: Bool = false,
-                     action: @escaping () -> Void) -> some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-            action()
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 18, weight: .bold))
-                Text(caption).font(.system(size: 8, weight: .heavy)).tracking(0.5)
-            }
+    // MARK: Volumen y botones pequeños
+
+    private var volume: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "speaker.fill").font(.system(size: 11, weight: .bold))
+            SystemVolume(tint: UIColor(skin.stripe))
+                .frame(height: 28)
+            Image(systemName: "speaker.wave.3.fill").font(.system(size: 11, weight: .bold))
         }
-        .buttonStyle(MechanicalKey(face: skin.key, ink: skin.ink, latched: latched))
-        .accessibilityLabel(label)
+        .foregroundStyle(skin.ink.opacity(0.85))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(Color.black.opacity(0.22)))
+        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Volumen")
     }
 
-    private var accessories: some View {
+    private var smallButtons: some View {
         HStack {
-            Button { Theme.tap(); player.toggleLike() } label: {
-                Image(systemName: player.isLiked ? "heart.fill" : "heart")
-                    .font(.system(size: 21))
-                    .foregroundStyle(player.isLiked ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white))
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel(player.isLiked ? "Quitar Me gusta" : "Me gusta")
+            RoundKey(symbol: player.isLiked ? "heart.fill" : "heart", on: player.isLiked, skin: skin,
+                     label: player.isLiked ? "Quitar Me gusta" : "Me gusta") { player.toggleLike() }
             Spacer()
-            Button { Theme.tap(); player.toggleShuffle() } label: {
-                Image(systemName: "shuffle").font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(player.shuffle ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.secondary))
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Aleatorio")
+            RoundKey(symbol: "shuffle", on: player.shuffle, skin: skin, label: "Aleatorio") { player.toggleShuffle() }
             Spacer()
-            Button { Theme.tap(); player.cycleRepeat() } label: {
-                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat").font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(player.repeatMode == .off ? AnyShapeStyle(Theme.secondary) : AnyShapeStyle(Theme.accent))
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Repetir")
+            RoundKey(symbol: player.repeatMode == .one ? "repeat.1" : "repeat", on: player.repeatMode != .off, skin: skin,
+                     label: "Repetir") { player.cycleRepeat() }
             Spacer()
-            Button { Theme.tap(); showSound = true } label: {
-                Image(systemName: "slider.vertical.3").font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Theme.secondary).frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Ecualizador")
+            RoundKey(symbol: "slider.vertical.3", on: false, skin: skin, label: "Ecualizador") { showSound = true }
             Spacer()
             Menu {
                 Picker("Acabado", selection: $settings.cassetteFinish) {
                     ForEach(AppSettings.CassetteFinish.allCases) { Text($0.title).tag($0) }
                 }
+                Button { switchStyle(.modern) } label: { Label("Vista moderna", systemImage: "rectangle.portrait") }
             } label: {
                 Circle()
                     .fill(LinearGradient(colors: [skin.top, skin.bottom], startPoint: .top, endPoint: .bottom))
-                    .overlay(Circle().stroke(Color.white.opacity(0.5), lineWidth: 1.5))
-                    .frame(width: 24, height: 24)
+                    .overlay(Circle().stroke(Color.white.opacity(0.6), lineWidth: 2))
+                    .frame(width: 26, height: 26)
                     .frame(width: 44, height: 44)
+                    .background(Circle().fill(Color.black.opacity(0.2)))
             }
-            .accessibilityLabel("Color del reproductor")
+            .simultaneousGesture(TapGesture().onEnded { Haptics.button() })
+            .accessibilityLabel("Color y vista")
             Spacer()
-            Button { Theme.tap(); showQueue = true } label: {
-                Image(systemName: "list.bullet").font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(Theme.secondary).frame(width: 44, height: 44)
+            RoundKey(symbol: "list.bullet", on: false, skin: skin, label: "A continuación") { showQueue = true }
+        }
+        .onChange(of: settings.cassetteFinish) { _ in Haptics.latch() }
+    }
+}
+
+// MARK: - Piezas
+
+/// Tecla grande del lateral. Baja al pulsarla (con vibración al bajar y al subir); si se mantiene
+/// pulsada y tiene `onHoldStep`, repite (bobinar).
+struct SideKey<Content: View>: View {
+    let face: Color
+    let ink: Color
+    var latched = false
+    let height: CGFloat
+    let label: String
+    let onTap: () -> Void
+    var onHoldStep: (() -> Void)?
+    var onHoldEnd: (() -> Void)?
+    let content: () -> Content
+
+    @State private var pressed = false
+    @State private var holding = false
+    @State private var holdTask: Task<Void, Never>?
+
+    init(face: Color, ink: Color, latched: Bool = false, height: CGFloat, label: String, onTap: @escaping () -> Void,
+         onHoldStep: (() -> Void)? = nil, onHoldEnd: (() -> Void)? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.face = face
+        self.ink = ink
+        self.latched = latched
+        self.height = height
+        self.label = label
+        self.onTap = onTap
+        self.onHoldStep = onHoldStep
+        self.onHoldEnd = onHoldEnd
+        self.content = content
+    }
+
+    var body: some View {
+        let down = pressed || latched
+        let depth: CGFloat = 6
+        ZStack(alignment: .top) {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color.black.opacity(0.45))
+                .offset(y: depth)
+            content()
+                .foregroundStyle(ink.opacity(down ? 0.8 : 1))
+                .frame(maxWidth: .infinity)
+                .frame(height: max(height - depth, 30))
+                .background {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(LinearGradient(colors: [face.opacity(0.88), face], startPoint: .top, endPoint: .bottom))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(LinearGradient(colors: [.white.opacity(down ? 0.15 : 0.55), .black.opacity(0.25)],
+                                                   startPoint: .top, endPoint: .bottom), lineWidth: 1.2))
+                        .brightness(down ? -0.07 : 0)
+                }
+                .offset(y: down ? depth - 1 : 0)
+        }
+        .frame(height: height)
+        .animation(.easeOut(duration: 0.07), value: down)
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { _ in
+                guard !pressed else { return }
+                pressed = true
+                Haptics.keyDown()
+                if let step = onHoldStep {
+                    holdTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 380_000_000)
+                        guard !Task.isCancelled else { return }
+                        holding = true
+                        while !Task.isCancelled {
+                            step()
+                            try? await Task.sleep(nanoseconds: 220_000_000)
+                        }
+                    }
+                }
             }
-            .accessibilityLabel("A continuación")
+            .onEnded { _ in
+                pressed = false
+                holdTask?.cancel()
+                holdTask = nil
+                if holding {
+                    holding = false
+                    onHoldEnd?()
+                } else {
+                    onTap()
+                }
+                Haptics.keyUp()
+            })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onTap() }
+    }
+}
+
+/// Botón redondo pequeño (Me gusta, aleatorio, repetir…), con vibración.
+struct RoundKey: View {
+    let symbol: String
+    let on: Bool
+    let skin: CassetteSkin
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.button()
+            action()
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(on ? CassetteSkin.playLit : skin.keyInk)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(LinearGradient(colors: [skin.keyFace.opacity(0.9), skin.keyFace],
+                                                         startPoint: .top, endPoint: .bottom)))
+                .overlay(Circle().stroke(Color.black.opacity(0.3), lineWidth: 1))
+                .shadow(color: .black.opacity(0.35), radius: 0, x: 0, y: 3)
         }
         .buttonStyle(Pressable())
+        .accessibilityLabel(label)
+    }
+}
+
+/// El cuerpo del aparato: ocupa toda la pantalla, con metal cepillado y brillo en los bordes.
+struct DeviceBody: View {
+    let skin: CassetteSkin
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [skin.top, skin.bottom], startPoint: .top, endPoint: .bottom)
+            BrushedMetal()
+            // Brillo de una luz desde arriba a la izquierda
+            RadialGradient(colors: [.white.opacity(0.18), .clear], center: UnitPoint(x: 0.15, y: 0.05),
+                           startRadius: 10, endRadius: 520)
+            // Bisel de la carcasa
+            RoundedRectangle(cornerRadius: 48, style: .continuous)
+                .stroke(LinearGradient(colors: [.white.opacity(0.45), .black.opacity(0.5)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 3)
+                .padding(2)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Texto que se desplaza en la pantalla LCD cuando no cabe (se para en pausa).
+struct Marquee: View {
+    let text: String
+    let font: Font
+    let active: Bool
+    @State private var textWidth: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            if textWidth <= width {
+                Text(text).font(font).lineLimit(1).frame(width: width, alignment: .leading)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active)) { context in
+                    let gap: CGFloat = 48
+                    let cycle = Double(textWidth + gap)
+                    let x = -CGFloat((context.date.timeIntervalSinceReferenceDate * 30).truncatingRemainder(dividingBy: cycle))
+                    HStack(spacing: gap) {
+                        Text(text)
+                        Text(text)
+                    }
+                    .font(font)
+                    .fixedSize()
+                    .offset(x: x)
+                    .frame(width: width, alignment: .leading)
+                    .clipped()
+                }
+            }
+        }
+        .background {
+            Text(text).font(font).fixedSize().hidden()
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: TextWidthKey.self, value: proxy.size.width)
+                })
+        }
+        .onPreferenceChange(TextWidthKey.self) { textWidth = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+    }
+}
+
+private struct TextWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Vúmetro de la pantalla (canales L y R).
+struct LevelMeter: View {
+    let active: Bool
+    private let segments = 12
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !active)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            VStack(spacing: 3) {
+                row(level(t, channel: 0))
+                row(level(t, channel: 1))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func level(_ t: Double, channel: Double) -> Double {
+        guard active else { return 0 }
+        let beat = abs(sin(t * 2.1 + channel)) * 0.35
+        let wobble = sin(t * 7.3 + channel * 1.7) * sin(t * 3.7 + channel * 2.3) * 0.25
+        let seed = Int(t * 15) &* 2_654_435_761 &+ Int(channel * 97)
+        let jitter = Double(seed & 255) / 255 * 0.18
+        return min(max(0.38 + beat + wobble + jitter, 0), 1)
+    }
+
+    private func row(_ level: Double) -> some View {
+        HStack(spacing: 2) {
+            ForEach(0..<segments, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(i >= segments - 2 ? Color.red : CassetteSkin.lcdText)
+                    .opacity(Double(i) < level * Double(segments) ? 1 : 0.12)
+            }
+        }
     }
 }
 
 // MARK: - La cinta
 
-/// Una cinta de casete dibujada: carcasa, etiqueta con la canción, ventana con las bobinas
-/// (la de la izquierda se vacía y la de la derecha se llena según avanza la canción) y los ejes girando.
+/// Una cinta de casete dibujada (en horizontal; el reproductor la pone de pie): carcasa, etiqueta
+/// escrita a mano, ventana con las bobinas (la de la izquierda se vacía y la de la derecha se llena
+/// según avanza la canción), los ejes girando y la cinta que pasa por los rodillos.
 struct CassetteTape: View {
     let title: String
     let artist: String
     let side: String
     let progress: Double
-    let playing: Bool
     let stripe: Color
+    let motor: ReelMotor
 
-    private static let tape = Color(red: 0.27, green: 0.17, blue: 0.11)
+    static let tape = Color(red: 0.25, green: 0.15, blue: 0.10)
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
-            let windowCenter = CGPoint(x: w / 2, y: h * 0.43)
-            let left = CGPoint(x: w * 0.31, y: windowCenter.y)
-            let right = CGPoint(x: w * 0.69, y: windowCenter.y)
-            let rMin = h * 0.085, rMax = h * 0.215
-            let radius = { (fill: Double) in sqrt(rMin * rMin + CGFloat(fill) * (rMax * rMax - rMin * rMin)) }
+            let reelY = h * 0.43
+            let left = CGPoint(x: w * 0.31, y: reelY)
+            let right = CGPoint(x: w * 0.69, y: reelY)
+            let unit = h * 0.225                                   // radio de bobina llena
+            let radii = ReelMotor.radii(progress)
+            let rLeft = unit * CGFloat(radii.left)
+            let rRight = unit * CGFloat(radii.right)
+            let window = CGRect(x: w * 0.18, y: reelY - h * 0.135, width: w * 0.64, height: h * 0.27)
             ZStack {
-                // Carcasa
+                // Carcasa de plástico ahumado
                 RoundedRectangle(cornerRadius: h * 0.06, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(white: 0.20), Color(white: 0.09)], startPoint: .top, endPoint: .bottom))
-                // Fondo de la ventana y cinta enrollada
+                    .fill(LinearGradient(colors: [Color(white: 0.22), Color(white: 0.08)], startPoint: .top, endPoint: .bottom))
                 RoundedRectangle(cornerRadius: h * 0.03)
-                    .fill(Color(white: 0.04))
-                    .frame(width: w * 0.62, height: h * 0.25)
-                    .position(windowCenter)
-                Circle().fill(Self.tape).frame(width: radius(1 - progress) * 2).position(left)
-                Circle().fill(Self.tape).frame(width: radius(progress) * 2).position(right)
-                // Ejes que giran
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !playing)) { context in
-                    let angle = (context.date.timeIntervalSinceReferenceDate * 110).truncatingRemainder(dividingBy: 360)
-                    ZStack {
-                        ReelHub().frame(width: h * 0.15, height: h * 0.15).rotationEffect(.degrees(angle)).position(left)
-                        ReelHub().frame(width: h * 0.15, height: h * 0.15).rotationEffect(.degrees(angle)).position(right)
-                    }
-                }
+                    .fill(Color(white: 0.03))
+                    .frame(width: window.width, height: window.height)
+                    .position(x: window.midX, y: window.midY)
+                // Cinta que baja a los rodillos y pasa por el cabezal
+                TapePath(left: left, right: right, rLeft: rLeft, rRight: rRight, size: geo.size)
+                    .stroke(Self.tape, lineWidth: max(h * 0.008, 1))
+                TapePack(radius: rLeft).position(left)
+                TapePack(radius: rRight).position(right)
+                // Lo que gira (lo único que se redibuja a 60 fps)
+                ReelSpinners(motor: motor, left: left, right: right, rLeft: rLeft, rRight: rRight, hub: h * 0.078)
                 // Etiqueta con la ventana recortada
-                CassetteLabelShape(window: CGRect(x: windowCenter.x - w * 0.31, y: windowCenter.y - h * 0.125,
-                                                  width: w * 0.62, height: h * 0.25),
-                                   inset: CGRect(x: w * 0.05, y: h * 0.06, width: w * 0.90, height: h * 0.64))
-                    .fill(Color(red: 0.96, green: 0.94, blue: 0.88), style: FillStyle(eoFill: true))
-                // Rayas de color bajo la ventana
+                CassetteLabelShape(window: window, inset: CGRect(x: w * 0.05, y: h * 0.06, width: w * 0.90, height: h * 0.64))
+                    .fill(Color(red: 0.96, green: 0.94, blue: 0.87), style: FillStyle(eoFill: true))
                 VStack(spacing: h * 0.012) {
                     Rectangle().fill(stripe)
                     Rectangle().fill(stripe.opacity(0.55))
                 }
-                .frame(width: w * 0.90, height: h * 0.06)
-                .position(x: w / 2, y: h * 0.62)
-                // Texto escrito a mano
+                .frame(width: w * 0.90, height: h * 0.055)
+                .position(x: w / 2, y: h * 0.635)
                 HStack(spacing: w * 0.02) {
                     Text(side)
-                        .font(.system(size: h * 0.09, weight: .black, design: .rounded))
+                        .font(.system(size: h * 0.10, weight: .black, design: .rounded))
                         .foregroundStyle(stripe)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(title)
                             .font(.custom("Noteworthy-Bold", size: h * 0.085, relativeTo: .body))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.6)
+                            .minimumScaleFactor(0.55)
                         Text(artist)
                             .font(.custom("Noteworthy-Light", size: h * 0.06, relativeTo: .caption))
                             .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
-                    .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.42))
+                    .foregroundStyle(Color(red: 0.10, green: 0.16, blue: 0.45))
                     Spacer(minLength: 0)
+                    Text("C-90")
+                        .font(.system(size: h * 0.045, weight: .heavy))
+                        .foregroundStyle(Color(white: 0.45))
                 }
-                .frame(width: w * 0.80, height: h * 0.2)
+                .frame(width: w * 0.82, height: h * 0.2)
                 .position(x: w / 2, y: h * 0.18)
-                Text("C-60")
-                    .font(.system(size: h * 0.045, weight: .bold))
-                    .foregroundStyle(Color(white: 0.4))
-                    .position(x: w * 0.86, y: h * 0.62)
                 // Brillo del plástico de la ventana
                 RoundedRectangle(cornerRadius: h * 0.03)
-                    .fill(LinearGradient(colors: [.white.opacity(0.18), .clear], startPoint: .top, endPoint: .center))
-                    .frame(width: w * 0.62, height: h * 0.25)
-                    .position(windowCenter)
-                // Parte de abajo (cabezal) y cinta a la vista
+                    .fill(LinearGradient(colors: [.white.opacity(0.20), .clear, .white.opacity(0.06)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: window.width, height: window.height)
+                    .position(x: window.midX, y: window.midY)
+                    .allowsHitTesting(false)
+                // Parte de abajo (cabezal) con sus agujeros
                 Trapezoid()
-                    .fill(Color(white: 0.16))
+                    .fill(LinearGradient(colors: [Color(white: 0.20), Color(white: 0.12)], startPoint: .top, endPoint: .bottom))
                     .frame(width: w * 0.66, height: h * 0.22)
                     .position(x: w / 2, y: h * 0.89)
-                Rectangle().fill(Self.tape).frame(width: w * 0.5, height: max(h * 0.012, 1)).position(x: w / 2, y: h * 0.965)
+                Rectangle().fill(Self.tape).frame(width: w * 0.56, height: max(h * 0.012, 1)).position(x: w / 2, y: h * 0.968)
                 ForEach([0.36, 0.64], id: \.self) { x in
-                    Circle().fill(Color.black).frame(width: h * 0.05).position(x: w * x, y: h * 0.90)
+                    Circle().fill(Color.black).frame(width: h * 0.05, height: h * 0.05).position(x: w * x, y: h * 0.90)
                 }
                 ForEach([0.45, 0.55], id: \.self) { x in
                     RoundedRectangle(cornerRadius: 1).fill(Color.black).frame(width: h * 0.04, height: h * 0.05)
                         .position(x: w * x, y: h * 0.90)
                 }
-                // Tornillos
                 ForEach(Array([CGPoint(x: 0.04, y: 0.06), CGPoint(x: 0.96, y: 0.06), CGPoint(x: 0.04, y: 0.94),
                                CGPoint(x: 0.96, y: 0.94), CGPoint(x: 0.5, y: 0.77)].enumerated()), id: \.offset) { _, p in
                     Screw().frame(width: h * 0.045, height: h * 0.045).position(x: w * p.x, y: h * p.y)
                 }
             }
         }
-        .shadow(color: .black.opacity(0.5), radius: 6, y: 3)
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.55), radius: 8, y: 4)
+    }
+}
+
+/// Cinta enrollada en una bobina: marrón con anillos y el brillo fijo de la luz.
+struct TapePack: View {
+    let radius: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle().fill(RadialGradient(colors: [Color(red: 0.38, green: 0.24, blue: 0.15), CassetteTape.tape,
+                                                  Color(red: 0.16, green: 0.09, blue: 0.06)],
+                                         center: .center, startRadius: radius * 0.2, endRadius: radius))
+            ForEach([0.55, 0.7, 0.85], id: \.self) { k in
+                Circle().stroke(Color.white.opacity(0.04), lineWidth: 0.6)
+                    .frame(width: radius * 2 * k, height: radius * 2 * k)
+            }
+            Circle().fill(AngularGradient(colors: [.clear, .white.opacity(0.10), .clear, .clear, .white.opacity(0.07), .clear, .clear],
+                                          center: .center))
+        }
+        .frame(width: radius * 2, height: radius * 2)
+    }
+}
+
+/// Ejes y marcas de la cinta que giran con el motor.
+struct ReelSpinners: View {
+    @ObservedObject var motor: ReelMotor
+    let left: CGPoint
+    let right: CGPoint
+    let rLeft: CGFloat
+    let rRight: CGFloat
+    let hub: CGFloat
+
+    var body: some View {
+        ZStack {
+            spinner(radius: rLeft, angle: motor.angles.left).position(left)
+            spinner(radius: rRight, angle: motor.angles.right).position(right)
+        }
+    }
+
+    private func spinner(radius: CGFloat, angle: Double) -> some View {
+        let band = max(radius - hub, 1)
+        return ZStack {
+            // Irregularidades de la cinta: se ve que avanza
+            Circle().trim(from: 0, to: 0.10)
+                .stroke(Color.black.opacity(0.22), lineWidth: band * 0.7)
+                .frame(width: radius + hub, height: radius + hub)
+            Circle().trim(from: 0.48, to: 0.53)
+                .stroke(Color.white.opacity(0.07), lineWidth: band * 0.6)
+                .frame(width: radius + hub, height: radius + hub)
+            ReelHub().frame(width: hub * 2, height: hub * 2)
+        }
+        .rotationEffect(.degrees(angle))
+    }
+}
+
+/// Recorrido de la cinta desde cada bobina hasta los rodillos de abajo.
+struct TapePath: Shape {
+    let left: CGPoint
+    let right: CGPoint
+    let rLeft: CGFloat
+    let rRight: CGFloat
+    let size: CGSize
+
+    func path(in rect: CGRect) -> Path {
+        let w = size.width, h = size.height
+        let rollerLeft = CGPoint(x: w * 0.17, y: h * 0.86)
+        let rollerRight = CGPoint(x: w * 0.83, y: h * 0.86)
+        var path = Path()
+        path.move(to: CGPoint(x: left.x - rLeft * 0.92, y: left.y + rLeft * 0.38))
+        path.addLine(to: rollerLeft)
+        path.addLine(to: CGPoint(x: w * 0.22, y: h * 0.968))
+        path.addLine(to: CGPoint(x: w * 0.78, y: h * 0.968))
+        path.addLine(to: rollerRight)
+        path.addLine(to: CGPoint(x: right.x + rRight * 0.92, y: right.y + rRight * 0.38))
+        return path
     }
 }
 
@@ -475,8 +957,8 @@ struct ReelHub: View {
         GeometryReader { geo in
             let s = min(geo.size.width, geo.size.height)
             ZStack {
-                Circle().fill(Color(white: 0.92))
-                Circle().fill(Color(white: 0.06)).frame(width: s * 0.62)
+                Circle().fill(LinearGradient(colors: [Color(white: 0.97), Color(white: 0.78)], startPoint: .top, endPoint: .bottom))
+                Circle().fill(Color(white: 0.06)).frame(width: s * 0.62, height: s * 0.62)
                 ForEach(0..<6, id: \.self) { i in
                     Capsule()
                         .fill(Color(white: 0.92))
@@ -493,7 +975,7 @@ struct ReelHub: View {
 struct Screw: View {
     var body: some View {
         ZStack {
-            Circle().fill(LinearGradient(colors: [Color(white: 0.75), Color(white: 0.35)], startPoint: .top, endPoint: .bottom))
+            Circle().fill(LinearGradient(colors: [Color(white: 0.78), Color(white: 0.35)], startPoint: .top, endPoint: .bottom))
             Rectangle().fill(Color(white: 0.2)).frame(height: 1).padding(.horizontal, 1)
             Rectangle().fill(Color(white: 0.2)).frame(width: 1).padding(.vertical, 1)
         }
@@ -522,11 +1004,11 @@ struct TapeCounter: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Array(String(format: "%03d", max(value, 0)).enumerated()), id: \.offset) { _, digit in
+            ForEach(Array(String(format: "%03ld", max(value, 0)).enumerated()), id: \.offset) { _, digit in
                 Text(String(digit))
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
                     .foregroundStyle(.white)
-                    .frame(width: 13, height: 18)
+                    .frame(width: 12, height: 16)
                     .background(Color.black, in: RoundedRectangle(cornerRadius: 2))
                     .contentTransition(.numericText())
             }
@@ -543,7 +1025,7 @@ struct BrushedMetal: View {
             var y: CGFloat = 0
             var n = 0
             while y < size.height {
-                let alpha = 0.025 + 0.03 * abs(sin(Double(n) * 1.7))
+                let alpha = 0.02 + 0.03 * abs(sin(Double(n) * 1.7))
                 context.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 0.6)), with: .color(.white.opacity(alpha)))
                 y += 1.6
                 n += 1
@@ -551,36 +1033,6 @@ struct BrushedMetal: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-/// Tecla mecánica: baja al pulsarla. `latched` = se queda hundida (el PLAY mientras suena).
-struct MechanicalKey: ButtonStyle {
-    let face: Color
-    let ink: Color
-    var latched = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        let down = configuration.isPressed || latched
-        return ZStack {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.black.opacity(0.5))
-                .offset(y: 5)
-            configuration.label
-                .foregroundStyle(ink.opacity(down ? 0.75 : 1))
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .background {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(LinearGradient(colors: [face.opacity(0.85), face], startPoint: .top, endPoint: .bottom))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .stroke(Color.white.opacity(down ? 0.12 : 0.3), lineWidth: 1))
-                        .brightness(down ? -0.06 : 0)
-                }
-                .offset(y: down ? 4 : 0)
-        }
-        .padding(.bottom, 5)
-        .animation(.easeOut(duration: 0.08), value: down)
     }
 }
 
@@ -596,5 +1048,65 @@ struct SystemVolume: UIViewRepresentable {
 
     func updateUIView(_ view: MPVolumeView, context: Context) {
         view.tintColor = tint
+    }
+}
+
+// MARK: - Cambiar de vista
+
+/// Cambiar entre la vista moderna y la de casete. Quien presenta el reproductor lo cierra y lo
+/// vuelve a abrir con el aspecto nuevo (la de casete ocupa toda la pantalla).
+struct PlayerStyleSwitcher {
+    var run: (AppSettings.PlayerStyle) -> Void = { AppSettings.shared.playerStyle = $0 }
+    func callAsFunction(_ style: AppSettings.PlayerStyle) { run(style) }
+}
+
+private struct PlayerStyleSwitcherKey: EnvironmentKey {
+    static let defaultValue = PlayerStyleSwitcher()
+}
+
+extension EnvironmentValues {
+    var switchPlayerStyle: PlayerStyleSwitcher {
+        get { self[PlayerStyleSwitcherKey.self] }
+        set { self[PlayerStyleSwitcherKey.self] = newValue }
+    }
+}
+
+/// Presenta el reproductor: como hoja (moderno) o a pantalla completa (casete).
+struct PlayerPresenter: ViewModifier {
+    @Binding var isShown: Bool
+    @ObservedObject private var settings = AppSettings.shared
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: shown(.modern)) {
+                screen.presentationDragIndicator(.visible)
+            }
+            .fullScreenCover(isPresented: shown(.cassette)) {
+                screen
+            }
+    }
+
+    private var screen: some View {
+        PlayerScreen().environment(\.switchPlayerStyle, PlayerStyleSwitcher(run: switchTo))
+    }
+
+    private func shown(_ style: AppSettings.PlayerStyle) -> Binding<Bool> {
+        Binding(get: { isShown && settings.playerStyle == style },
+                set: { visible in if !visible && settings.playerStyle == style { isShown = false } })
+    }
+
+    private func switchTo(_ style: AppSettings.PlayerStyle) {
+        guard style != settings.playerStyle else { return }
+        isShown = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            settings.playerStyle = style
+            isShown = true
+        }
+    }
+}
+
+extension View {
+    func playerPresenter(isShown: Binding<Bool>) -> some View {
+        modifier(PlayerPresenter(isShown: isShown))
     }
 }

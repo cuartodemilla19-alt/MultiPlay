@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -114,6 +115,13 @@ struct RemoteArtwork: View {
     var radius: CGFloat = 8
     @State private var image: UIImage?
 
+    init(url: URL?, size: CGFloat, radius: CGFloat = 8) {
+        self.url = url
+        self.size = size
+        self.radius = radius
+        _image = State(initialValue: RemoteImages.shared.cached(url))
+    }
+
     var body: some View {
         ZStack {
             if let image {
@@ -134,6 +142,29 @@ struct RemoteArtwork: View {
     }
 }
 
+/// Descomprime imágenes reduciéndolas (las carátulas incrustadas pueden medir 3000 px).
+enum ImageDecoding {
+    static func decode(_ data: Data, maxPixels: CGFloat) -> UIImage? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, options) else { return UIImage(data: data) }
+        let thumb = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                     kCGImageSourceCreateThumbnailWithTransform: true,
+                     kCGImageSourceShouldCacheImmediately: true,
+                     kCGImageSourceThumbnailMaxPixelSize: maxPixels] as CFDictionary
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumb) else { return UIImage(data: data) }
+        return UIImage(cgImage: cg)
+    }
+
+    /// Versión diminuta para fondos difuminados (barata de dibujar).
+    static func tiny(_ image: UIImage, side: CGFloat = 36) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            image.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+    }
+}
+
 final class RemoteImages {
     static let shared = RemoteImages()
     private let cache = NSCache<NSURL, UIImage>()
@@ -147,10 +178,21 @@ final class RemoteImages {
 
     func image(for url: URL) async -> UIImage? {
         if let hit = cached(url) { return hit }
-        guard let result = try? await URLSession.shared.data(from: url),
-              let image = UIImage(data: result.0) else { return nil }
+        guard let result = try? await URLSession.shared.data(from: url) else { return nil }
+        // Se descomprime fuera del hilo principal: así no da tirones al aparecer al deslizar.
+        guard let image = await Task.detached(priority: .userInitiated, operation: {
+            ImageDecoding.decode(result.0, maxPixels: 700)
+        }).value else { return nil }
         cache.setObject(image, forKey: url as NSURL)
         return image
+    }
+
+    /// La carátula si ya está en memoria (sin esperar).
+    func cachedImage(for source: ArtworkSource) -> UIImage? {
+        switch source {
+        case .song(let song): return ArtworkLoader.shared.cached(song)
+        case .url(let url): return cached(url)
+        }
     }
 
     /// Imagen para el fondo difuminado de la pantalla completa.

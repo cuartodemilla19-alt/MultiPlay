@@ -13,6 +13,13 @@ struct Album: Identifiable, Hashable {
     let artist: String
     var local: [Song] = []
     var online: [YouTubeSong] = []
+    /// Ids de sus canciones (para saber al momento si suena una de este álbum).
+    var ids: Set<String> = []
+
+    func contains(_ id: String?) -> Bool {
+        guard let id else { return false }
+        return ids.isEmpty ? tracks.contains { $0.id == id } : ids.contains(id)
+    }
 
     var count: Int { origin == .local ? local.count : online.count }
 
@@ -87,6 +94,7 @@ enum AlbumIndex {
                 if a.track != b.track { return (a.track == 0 ? Int.max : a.track) < (b.track == 0 ? Int.max : b.track) }
                 return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
             }
+            album.ids = Set(album.local.map(\.id))
             return album
         }
         .sorted(by: ordered)
@@ -105,7 +113,12 @@ enum AlbumIndex {
             }
             groups[id]?.online.append(song)
         }
-        return order.compactMap { groups[$0] }.sorted(by: ordered)
+        return order.compactMap { id -> Album? in
+            guard var album = groups[id] else { return nil }
+            album.ids = Set(album.online.map(\.id))
+            return album
+        }
+        .sorted(by: ordered)
     }
 
     /// Por artista y después por título; los «Sencillos» al final de cada artista.
