@@ -4,6 +4,10 @@ import SwiftUI
 struct NowPlayingSheet<P: PlayerControls>: View {
     @ObservedObject var player: P
     @ObservedObject private var library = YouTubeLibrary.shared
+    @ObservedObject private var likes = LocalLikes.shared
+    @State private var heartBurst = false
+    @State private var swipe: CGFloat = 0
+    @State private var addToList: YouTubeSong?
     @State private var scrub: Double?
     @State private var backdrop: UIImage?
     @State private var showQueue = false
@@ -27,8 +31,15 @@ struct NowPlayingSheet<P: PlayerControls>: View {
                 Spacer(minLength: 16)
                 CoverArt(source: player.nowArtwork, size: side, radius: 22)
                     .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+                    .overlay { heartOverlay(side) }
                     .scaleEffect(player.isPlaying ? 1 : 0.9)
                     .animation(.spring(response: 0.45, dampingFraction: 0.75), value: player.isPlaying)
+                    .offset(x: swipe)
+                    .rotationEffect(.degrees(Double(swipe) / 40))
+                    // Gestos: doble toque = me gusta; deslizar = siguiente / anterior.
+                    .onTapGesture(count: 2) { likeFromGesture() }
+                    .gesture(coverSwipe)
+                    .accessibilityHint("Toca dos veces para Me gusta. Desliza para cambiar de canción.")
                 Spacer(minLength: 24)
 
                 HStack(alignment: .center, spacing: 12) {
@@ -40,15 +51,26 @@ struct NowPlayingSheet<P: PlayerControls>: View {
                     }
                     Spacer(minLength: 0)
                     if let song = youtubeSong {
-                        let favorite = library.isFavorite(song)
-                        Button { Theme.tap(); library.toggleFavorite(song) } label: {
-                            Image(systemName: favorite ? "heart.fill" : "heart")
-                                .font(.system(size: 24))
-                                .foregroundStyle(favorite ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white))
-                                .frame(width: 44, height: 44)
+                        Button { Theme.tap(); addToList = song } label: {
+                            Image(systemName: "text.badge.plus")
+                                .font(.system(size: 21))
+                                .frame(width: 40, height: 44)
                         }
                         .buttonStyle(Pressable())
-                        .accessibilityLabel(favorite ? "Quitar de favoritas" : "Añadir a favoritas")
+                        .accessibilityLabel("Añadir a una lista")
+                    }
+                    if player.hasTrack {
+                        let liked = player.isLiked
+                        Button { Theme.tap(); player.toggleLike() } label: {
+                            Image(systemName: liked ? "heart.fill" : "heart")
+                                .font(.system(size: 24))
+                                .foregroundStyle(liked ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white))
+                                .frame(width: 44, height: 44)
+                                .scaleEffect(liked ? 1.08 : 1)
+                                .animation(.spring(response: 0.3, dampingFraction: 0.5), value: liked)
+                        }
+                        .buttonStyle(Pressable())
+                        .accessibilityLabel(liked ? "Quitar Me gusta" : "Me gusta")
                     }
                 }
 
@@ -99,7 +121,40 @@ struct NowPlayingSheet<P: PlayerControls>: View {
         .background { background }
         .task(id: player.nowArtwork) { backdrop = await RemoteImages.shared.image(for: player.nowArtwork) }
         .sheet(isPresented: $showQueue) { QueueView(player: player) }
+        .sheet(item: $addToList) { song in AddToPlaylistView(song: song) }
         .preferredColorScheme(.dark)
+    }
+
+    private func heartOverlay(_ side: CGFloat) -> some View {
+        Image(systemName: "heart.fill")
+            .font(.system(size: side * 0.32))
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.4), radius: 12)
+            .scaleEffect(heartBurst ? 1 : 0.4)
+            .opacity(heartBurst ? 0.95 : 0)
+            .allowsHitTesting(false)
+    }
+
+    private func likeFromGesture() {
+        guard player.hasTrack else { return }
+        if !player.isLiked { player.toggleLike() }   // doble toque solo añade, como en otras apps
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.55)) { heartBurst = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            withAnimation(.easeOut(duration: 0.25)) { heartBurst = false }
+        }
+    }
+
+    private var coverSwipe: some Gesture {
+        DragGesture(minimumDistance: 20)
+            .onChanged { value in
+                if abs(value.translation.width) > abs(value.translation.height) { swipe = value.translation.width }
+            }
+            .onEnded { value in
+                let dx = value.translation.width
+                if dx < -80 { Theme.tap(); player.next() } else if dx > 80 { Theme.tap(); player.previous() }
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { swipe = 0 }
+            }
     }
 
     /// Temporizador de apagado.

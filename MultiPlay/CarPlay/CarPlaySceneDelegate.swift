@@ -2,42 +2,59 @@ import CarPlay
 import Combine
 import UIKit
 
-/// Interfaz de CarPlay: «Inicio» (YouTube: favoritas y recientes), «Tu música» y la pantalla
-/// «Ahora suena» del sistema, con aleatorio y repetir.
+/// Interfaz de CarPlay con cuatro pestañas:
+/// · Para ti: tu mezcla y sugerencias según tus gustos.
+/// · Buscar: por voz (micrófono del coche), búsquedas recientes y estilos.
+/// · Biblioteca: Me gusta, tus listas, lo que más escuchas y lo reciente.
+/// · Tu música: canciones guardadas.
+/// Y la pantalla «Ahora suena» con Me gusta, aleatorio y repetir.
+/// (Apple no permite teclado en CarPlay para apps de música: se busca hablando o con un toque.)
 /// Necesita el permiso de CarPlay de Apple en la firma; sin él, Prisma suena igual en el coche y
-/// se controla desde «Ahora suena» y el volante (pantalla bloqueada / MPNowPlayingInfoCenter).
+/// se controla desde «Ahora suena» y el volante.
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private var interfaceController: CPInterfaceController?
     private var cancellables = Set<AnyCancellable>()
 
-    let homeTemplate = CPListTemplate(title: "Inicio", sections: [])
+    let forYouTemplate = CPListTemplate(title: "Para ti", sections: [])
+    let searchTemplate = CPListTemplate(title: "Buscar", sections: [])
+    let libraryTemplate = CPListTemplate(title: "Biblioteca", sections: [])
     let musicTemplate = CPListTemplate(title: "Tu música", sections: [])
 
     /// Como mucho tantas filas por lista (CarPlay limita y conducir pide listas cortas).
     static var rowLimit: Int { min(CPListTemplate.maximumItemCount, 60) }
 
+    static let moods: [(title: String, icon: String)] = [
+        ("Éxitos del momento", "flame.fill"), ("Música para conducir", "car.fill"), ("Reggaetón", "speaker.wave.3.fill"),
+        ("Pop en español", "sparkles"), ("Rock clásico", "guitars.fill"), ("Baladas", "heart.fill"),
+        ("Electrónica", "waveform"), ("Salsa", "music.quarternote.3")
+    ]
+
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
                                   didConnect interfaceController: CPInterfaceController) {
         self.interfaceController = interfaceController
         Log.add("CarPlay conectado")
-        homeTemplate.tabImage = UIImage(systemName: "play.rectangle.fill")
+        forYouTemplate.tabImage = UIImage(systemName: "sparkles")
+        searchTemplate.tabImage = UIImage(systemName: "magnifyingglass")
+        libraryTemplate.tabImage = UIImage(systemName: "heart.fill")
         musicTemplate.tabImage = UIImage(systemName: "music.note")
-        homeTemplate.emptyViewTitleVariants = ["Aún no hay canciones"]
-        homeTemplate.emptyViewSubtitleVariants = ["Busca música de YouTube en el iPhone"]
+        forYouTemplate.emptyViewTitleVariants = ["Aún no hay sugerencias"]
+        forYouTemplate.emptyViewSubtitleVariants = ["Escucha música y marca ♥ para recibirlas"]
         musicTemplate.emptyViewTitleVariants = ["Sin música guardada"]
         musicTemplate.emptyViewSubtitleVariants = ["Importa canciones desde el iPhone"]
 
-        let tabs = CPTabBarTemplate(templates: [homeTemplate, musicTemplate])
+        let tabs = CPTabBarTemplate(templates: [forYouTemplate, searchTemplate, libraryTemplate, musicTemplate])
         interfaceController.setRootTemplate(tabs, animated: false, completion: nil)
-        setupNowPlayingButtons()
         observe()
         refresh()
+        updateNowPlayingButtons()
         AudioSessionSetup.activate()
+        ForYou.shared.refreshIfStale()
     }
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
                                   didDisconnectInterfaceController interfaceController: CPInterfaceController) {
         Log.add("CarPlay desconectado")
+        if VoiceSearch.shared.isListening { VoiceSearch.shared.cancel() }
         cancellables.removeAll()
         self.interfaceController = nil
     }
@@ -50,55 +67,183 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             yt.$favorites.map { _ in () }.eraseToAnyPublisher(),
             local.$imported.map { _ in () }.eraseToAnyPublisher(),
             local.$device.map { _ in () }.eraseToAnyPublisher(),
+            LocalLikes.shared.$ids.map { _ in () }.eraseToAnyPublisher(),
+            ForYou.shared.$mix.map { _ in () }.eraseToAnyPublisher(),
+            ForYou.shared.$shelves.map { _ in () }.eraseToAnyPublisher(),
+            SearchHistory.shared.$searches.map { _ in () }.eraseToAnyPublisher(),
+            PlaylistStore.shared.$lists.map { _ in () }.eraseToAnyPublisher(),
             YouTubePlayer.shared.$index.map { _ in () }.eraseToAnyPublisher(),
             LocalPlayer.shared.$index.map { _ in () }.eraseToAnyPublisher(),
             Activity.shared.$source.map { _ in () }.eraseToAnyPublisher()
         ])
         .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
-        .sink { [weak self] in self?.refresh() }
+        .sink { [weak self] in
+            self?.refresh()
+            self?.updateNowPlayingButtons()
+        }
         .store(in: &cancellables)
     }
 
     func refresh() {
-        homeTemplate.updateSections(homeSections())
+        forYouTemplate.updateSections(forYouSections())
+        searchTemplate.updateSections(searchSections())
+        libraryTemplate.updateSections(librarySections())
         musicTemplate.updateSections(musicSections())
     }
 
-    // MARK: - Inicio (YouTube)
+    // MARK: - Para ti
 
-    func homeSections() -> [CPListSection] {
+    func forYouSections() -> [CPListSection] {
+        let forYou = ForYou.shared
         let yt = YouTubeLibrary.shared
         var sections: [CPListSection] = []
         var quick: [CPListItem] = []
         if YouTubePlayer.shared.current != nil || LocalPlayer.shared.current != nil {
             quick.append(item("Ahora suena", nil, "waveform") { [weak self] in self?.showNowPlaying() })
         }
+        if !forYou.mix.isEmpty {
+            quick.append(item("Tu mezcla", "\(forYou.mix.count) canciones nuevas para ti", "sparkles") { [weak self] in
+                YouTubePlayer.shared.play(forYou.mix, startAt: 0)
+                self?.showNowPlaying()
+            })
+        }
         if !yt.favorites.isEmpty {
-            quick.append(item("Favoritas en aleatorio", "\(yt.favorites.count) canciones", "shuffle") { [weak self] in
+            quick.append(item("Me gusta en aleatorio", songCount(yt.favorites.count), "shuffle") { [weak self] in
                 YouTubePlayer.shared.play(yt.favorites.shuffled(), startAt: 0)
                 self?.showNowPlaying()
             })
         }
         if !quick.isEmpty { sections.append(CPListSection(items: quick)) }
-        if !yt.favorites.isEmpty {
-            sections.append(CPListSection(items: youtubeRows(yt.favorites), header: "Favoritas", sectionIndexTitle: nil))
+        for shelf in forYou.shelves.prefix(3) {
+            sections.append(CPListSection(items: youtubeRows(Array(shelf.songs.prefix(8))),
+                                          header: shelf.title, sectionIndexTitle: nil))
         }
         if !yt.recent.isEmpty {
-            sections.append(CPListSection(items: youtubeRows(yt.recent), header: "Recientes", sectionIndexTitle: nil))
+            sections.append(CPListSection(items: youtubeRows(Array(yt.recent.prefix(10))),
+                                          header: "Recientes", sectionIndexTitle: nil))
         }
         return Array(sections.prefix(CPListTemplate.maximumSectionCount))
     }
 
+    // MARK: - Buscar
+
+    func searchSections() -> [CPListSection] {
+        let voice = item("Buscar con la voz", "Di una canción, un artista o un estilo", "mic.fill") { [weak self] in
+            self?.startVoiceSearch()
+        }
+        var sections = [CPListSection(items: [voice])]
+        let recent = SearchHistory.shared.searches.prefix(6).map { text in
+            item(text, nil, "clock.arrow.circlepath") { [weak self] in self?.runSearch(text, playFirst: false) }
+        }
+        if !recent.isEmpty {
+            sections.append(CPListSection(items: Array(recent), header: "Búsquedas recientes", sectionIndexTitle: nil))
+        }
+        let moods = Self.moods.map { mood in
+            item(mood.title, nil, mood.icon) { [weak self] in self?.runSearch(mood.title, playFirst: false) }
+        }
+        sections.append(CPListSection(items: moods, header: "Explorar", sectionIndexTitle: nil))
+        return sections
+    }
+
+    /// Escucha por el micrófono del coche, busca y pone lo encontrado.
+    func startVoiceSearch() {
+        guard let ic = interfaceController else { return }
+        let cancel = CPAlertAction(title: "Cancelar", style: .cancel) { _ in
+            VoiceSearch.shared.cancel()
+        }
+        let alert = CPAlertTemplate(titleVariants: ["Te escucho… di una canción o un artista", "Te escucho…"], actions: [cancel])
+        ic.presentTemplate(alert, animated: true, completion: nil)
+        VoiceSearch.shared.listen { [weak self] text in
+            guard let self, let ic = self.interfaceController else { return }
+            ic.dismissTemplate(animated: true, completion: nil)
+            if let text {
+                self.runSearch(text, playFirst: true)
+            } else if case .failed(let message) = VoiceSearch.shared.state {
+                let ok = CPAlertAction(title: "Vale", style: .default) { _ in ic.dismissTemplate(animated: true, completion: nil) }
+                ic.presentTemplate(CPAlertTemplate(titleVariants: [message, "No pude escuchar"], actions: [ok]),
+                                   animated: true, completion: nil)
+            }
+        }
+    }
+
+    /// Lista de resultados. Con `playFirst` (búsqueda por voz) empieza a sonar al momento.
+    func runSearch(_ text: String, playFirst: Bool) {
+        let results = CPListTemplate(title: text, sections: [CPListSection(items: [CPListItem(text: "Buscando…", detailText: nil)])])
+        interfaceController?.pushTemplate(results, animated: true, completion: nil)
+        VoiceSearch.shared.search(text, play: playFirst) { [weak self] found in
+            guard let self else { return }
+            if found.isEmpty {
+                results.updateSections([CPListSection(items: [CPListItem(text: "Sin resultados para «\(text)»", detailText: nil)])])
+                return
+            }
+            let shuffle = self.item("Aleatorio", songCount(found.count), "shuffle") { [weak self] in
+                YouTubePlayer.shared.play(found.shuffled(), startAt: 0)
+                self?.showNowPlaying()
+            }
+            results.updateSections([CPListSection(items: [shuffle]), CPListSection(items: self.youtubeRows(found))])
+            if playFirst { self.showNowPlaying() }
+        }
+    }
+
+    // MARK: - Biblioteca
+
+    func librarySections() -> [CPListSection] {
+        let yt = YouTubeLibrary.shared
+        var main: [CPListItem] = []
+        main.append(drill("Me gusta", songCount(yt.favorites.count), "heart.fill", songs: yt.favorites))
+        let top = ListeningStats.shared.topSongs
+        if !top.isEmpty { main.append(drill("Lo que más escuchas", songCount(top.count), "chart.bar.fill", songs: top)) }
+        if !yt.recent.isEmpty {
+            main.append(drill("Escuchado recientemente", songCount(yt.recent.count), "clock.fill", songs: yt.recent))
+        }
+        var sections = [CPListSection(items: main)]
+        let lists = PlaylistStore.shared.lists.prefix(Self.rowLimit).map { list in
+            drill(list.name, songCount(list.songs.count), "music.note.list", songs: list.songs, radio: false)
+        }
+        if !lists.isEmpty {
+            sections.append(CPListSection(items: Array(lists), header: "Tus listas", sectionIndexTitle: nil))
+        }
+        return sections
+    }
+
+    /// Fila que abre una lista de canciones.
+    private func drill(_ title: String, _ detail: String, _ symbol: String, songs: [YouTubeSong], radio: Bool = true) -> CPListItem {
+        let row = CPListItem(text: title, detailText: detail, image: UIImage(systemName: symbol))
+        row.accessoryType = .disclosureIndicator
+        row.handler = { [weak self] _, done in
+            self?.pushSongs(title, songs, radio: radio)
+            done()
+        }
+        return row
+    }
+
+    private func pushSongs(_ title: String, _ songs: [YouTubeSong], radio: Bool) {
+        var sections: [CPListSection] = []
+        if songs.count > 1 {
+            let shuffle = item("Aleatorio", songCount(songs.count), "shuffle") { [weak self] in
+                YouTubePlayer.shared.play(songs.shuffled(), startAt: 0, radio: radio)
+                self?.showNowPlaying()
+            }
+            sections.append(CPListSection(items: [shuffle]))
+        }
+        sections.append(CPListSection(items: youtubeRows(songs, radio: radio)))
+        let template = CPListTemplate(title: title, sections: sections)
+        template.emptyViewTitleVariants = ["Vacía"]
+        interfaceController?.pushTemplate(template, animated: true, completion: nil)
+    }
+
     /// Filas de YouTube: al tocar una suena la lista desde ahí.
-    func youtubeRows(_ songs: [YouTubeSong]) -> [CPListItem] {
+    func youtubeRows(_ songs: [YouTubeSong], radio: Bool = true) -> [CPListItem] {
         let list = Array(songs.prefix(Self.rowLimit))
         let playing = Activity.shared.source == .youtube ? YouTubePlayer.shared.current?.id : nil
+        let library = YouTubeLibrary.shared
         return list.enumerated().map { i, song in
-            let row = CPListItem(text: song.title, detailText: song.artist.isEmpty ? "YouTube" : song.artist,
-                                 image: UIImage(systemName: "music.note"))
+            let liked = library.isFavorite(song)
+            let detail = (liked ? "♥ " : "") + (song.artist.isEmpty ? "YouTube" : song.artist)
+            let row = CPListItem(text: song.title, detailText: detail, image: UIImage(systemName: "music.note"))
             row.isPlaying = song.id == playing
             row.handler = { [weak self] _, done in
-                YouTubePlayer.shared.play(list, startAt: i)
+                YouTubePlayer.shared.play(list, startAt: i, radio: radio)
                 self?.showNowPlaying()
                 done()
             }
@@ -116,11 +261,18 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     func musicSections() -> [CPListSection] {
         let songs = LocalLibrary.shared.songs.filter(\.isPlayable)
         guard !songs.isEmpty else { return [] }
-        let shuffle = item("Aleatorio", "\(songs.count) canciones", "shuffle") { [weak self] in
+        var quick = [item("Aleatorio", songCount(songs.count), "shuffle") { [weak self] in
             LocalPlayer.shared.play(songs, startAt: Int.random(in: 0..<songs.count), shuffled: true)
             self?.showNowPlaying()
+        }]
+        let liked = songs.filter { LocalLikes.shared.ids.contains($0.id) }
+        if !liked.isEmpty {
+            quick.append(item("Me gusta", songCount(liked.count), "heart.fill") { [weak self] in
+                LocalPlayer.shared.play(liked, startAt: 0, shuffled: true)
+                self?.showNowPlaying()
+            })
         }
-        return [CPListSection(items: [shuffle]),
+        return [CPListSection(items: quick),
                 CPListSection(items: localRows(songs), header: "Canciones", sectionIndexTitle: nil)]
     }
 
@@ -128,7 +280,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let list = Array(songs.prefix(Self.rowLimit))
         let playing = Activity.shared.source == .local ? LocalPlayer.shared.current?.id : nil
         return list.enumerated().map { i, song in
-            let row = CPListItem(text: song.title, detailText: song.artist,
+            let liked = LocalLikes.shared.ids.contains(song.id)
+            let row = CPListItem(text: song.title, detailText: (liked ? "♥ " : "") + song.artist,
                                  image: UIImage(systemName: song.isImported ? "doc.fill" : "iphone"))
             row.isPlaying = song.id == playing
             row.handler = { [weak self] _, done in
@@ -142,14 +295,29 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     // MARK: - Ahora suena
 
-    func setupNowPlayingButtons() {
+    /// ¿Me gusta la canción que suena?
+    static var currentIsLiked: Bool {
+        Activity.shared.source == .local ? LocalPlayer.shared.isLiked : YouTubePlayer.shared.isLiked
+    }
+
+    static func toggleCurrentLike() {
+        if Activity.shared.source == .local { LocalPlayer.shared.toggleLike() } else { YouTubePlayer.shared.toggleLike() }
+    }
+
+    func updateNowPlayingButtons() {
+        let liked = Self.currentIsLiked
+        let image = UIImage(systemName: liked ? "heart.fill" : "heart") ?? UIImage()
+        let heart = CPNowPlayingImageButton(image: image) { [weak self] _ in
+            Self.toggleCurrentLike()
+            self?.updateNowPlayingButtons()
+        }
         let shuffle = CPNowPlayingShuffleButton { _ in
             if Activity.shared.source == .local { LocalPlayer.shared.toggleShuffle() } else { YouTubePlayer.shared.toggleShuffle() }
         }
         let repeatButton = CPNowPlayingRepeatButton { _ in
             if Activity.shared.source == .local { LocalPlayer.shared.cycleRepeat() } else { YouTubePlayer.shared.cycleRepeat() }
         }
-        CPNowPlayingTemplate.shared.updateNowPlayingButtons([shuffle, repeatButton])
+        CPNowPlayingTemplate.shared.updateNowPlayingButtons([heart, shuffle, repeatButton])
     }
 
     private func item(_ text: String, _ detail: String?, _ symbol: String, action: @escaping () -> Void) -> CPListItem {

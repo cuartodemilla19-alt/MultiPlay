@@ -8,6 +8,7 @@ struct RootView: View {
     @ObservedObject private var activity = Activity.shared
     @ObservedObject private var youtube = YouTubePlayer.shared
     @ObservedObject private var driving = DrivingMode.shared
+    @ObservedObject private var voice = VoiceSearch.shared
 
     var body: some View {
         ZStack {
@@ -31,6 +32,12 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .top) { notice }
+        .overlay {
+            if voice.state != .idle && !driving.isOn {
+                VoiceOverlay(voice: voice)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: voice.state)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 MiniPlayer(showPlayer: $showPlayer)
@@ -128,6 +135,8 @@ struct MiniPlayer: View {
 struct MiniBar<P: PlayerControls>: View {
     @ObservedObject var player: P
     @Binding var showPlayer: Bool
+    @ObservedObject private var likes = LocalLikes.shared
+    @ObservedObject private var library = YouTubeLibrary.shared
 
     var body: some View {
         HStack(spacing: 12) {
@@ -138,6 +147,13 @@ struct MiniBar<P: PlayerControls>: View {
                     .font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
+            Button { Theme.tap(); player.toggleLike() } label: {
+                Image(systemName: player.isLiked ? "heart.fill" : "heart")
+                    .font(.system(size: 18))
+                    .foregroundStyle(player.isLiked ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.secondary))
+                    .frame(width: 34, height: 40)
+            }
+            .accessibilityLabel(player.isLiked ? "Quitar Me gusta" : "Me gusta")
             Button { Theme.tap(); player.toggle() } label: {
                 ZStack {
                     if player.isBuffering && !player.isPlaying {

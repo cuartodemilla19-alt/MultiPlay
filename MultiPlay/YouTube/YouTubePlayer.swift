@@ -197,6 +197,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
         elapsed = 0
         duration = queue[position].duration
         YouTubeLibrary.shared.remember(queue[position])
+        ListeningStats.shared.played(queue[position])
         extendWithRadioIfNeeded()
     }
 
@@ -259,6 +260,8 @@ final class YouTubePlayer: NSObject, ObservableObject {
 
     func next() {
         guard !queue.isEmpty else { return }
+        // Saltada a los pocos segundos: cuenta para no sugerirla tanto.
+        if let song = current, elapsed > 0.5, elapsed < 20 { ListeningStats.shared.skipped(song) }
         takeOver()
         wantsPlay = true
         markCommand()
@@ -511,6 +514,9 @@ final class YouTubePlayer: NSObject, ObservableObject {
         watchdog?.cancel()
         watchdog = nil
     }
+
+    /// Aviso breve en la parte de arriba de la app.
+    func announce(_ text: String) { show(text) }
 
     private func show(_ text: String) {
         noticeWork?.cancel()

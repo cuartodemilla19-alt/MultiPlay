@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "3.2"
-    CURRENT_PROJECT_VERSION: "16"
+    MARKETING_VERSION: "3.3"
+    CURRENT_PROJECT_VERSION: "17"
 
 schemes:
   MultiPlay:
@@ -79,6 +79,9 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         # Sigue sonando con la pantalla bloqueada o fuera de la app
         UIBackgroundModes: [audio]
+        # Búsqueda por voz (en la app, el modo conducción y CarPlay)
+        NSMicrophoneUsageDescription: Prisma usa el micrófono solo mientras buscas una canción con la voz.
+        NSSpeechRecognitionUsageDescription: Prisma convierte lo que dices en una búsqueda de canciones.
         # Escena de CarPlay (la del iPhone la gestiona SwiftUI)
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true

@@ -14,6 +14,12 @@ struct YouTubeView: View {
     @State private var failed: String?
     @State private var searchTask: Task<Void, Never>?
     @State private var showLog = false
+    @ObservedObject private var forYou = ForYou.shared
+    @ObservedObject private var stats = ListeningStats.shared
+    @ObservedObject private var history = SearchHistory.shared
+    @ObservedObject private var playlists = PlaylistStore.shared
+    @State private var openList: ListRef?
+    @State private var addToList: YouTubeSong?
 
     private struct Mood: Hashable {
         let title: String
@@ -48,6 +54,9 @@ struct YouTubeView: View {
             .scrollDismissesKeyboard(.immediately)
         }
         .sheet(isPresented: $showLog) { LogView() }
+        .sheet(item: $openList) { PlaylistView(listID: $0.id) }
+        .sheet(item: $addToList) { AddToPlaylistView(song: $0) }
+        .onAppear { forYou.refreshIfStale() }
         .onChange(of: query) { text in
             if text.trimmingCharacters(in: .whitespaces).isEmpty {
                 searchTask?.cancel()
@@ -73,9 +82,17 @@ struct YouTubeView: View {
                 Menu {
                     Text(player.isReady ? "Reproductor listo" : "Preparando el reproductor…")
                     Button { showLog = true } label: { Label("Registro", systemImage: "doc.text") }
-                    if !library.recent.isEmpty {
-                        Button(role: .destructive) { library.clearRecent() } label: {
+                    if !library.recent.isEmpty || !history.searches.isEmpty {
+                        Button(role: .destructive) {
+                            library.clearRecent()
+                            history.clear()
+                        } label: {
                             Label("Borrar historial", systemImage: "trash")
+                        }
+                    }
+                    if stats.totalPlays > 0 {
+                        Button(role: .destructive) { stats.clear() } label: {
+                            Label("Olvidar mis gustos", systemImage: "eraser")
                         }
                     }
                 } label: {
@@ -86,7 +103,13 @@ struct YouTubeView: View {
                 }
                 .accessibilityLabel("Más opciones")
             }
-            SearchField(placeholder: "Canciones, artistas, álbumes", text: $query) { runSearch(query) }
+            HStack(spacing: 8) {
+                SearchField(placeholder: "Canciones, artistas, álbumes", text: $query) { runSearch(query) }
+                MicButton { text in
+                    query = text
+                    runSearch(text)
+                }
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
@@ -120,6 +143,33 @@ struct YouTubeView: View {
 
     @ViewBuilder
     private var home: some View {
+        forYouSection
+        if !history.searches.isEmpty {
+            sectionTitle("Búsquedas recientes")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(history.searches, id: \.self) { text in
+                        Button { Theme.tap(); query = text; runSearch(text) } label: {
+                            Label(text, systemImage: "clock.arrow.circlepath")
+                                .font(.subheadline.weight(.medium))
+                                .padding(.horizontal, 12).frame(height: 36)
+                                .background(Theme.surface, in: Capsule())
+                        }
+                        .buttonStyle(Pressable())
+                        .contextMenu {
+                            Button(role: .destructive) { history.remove(text) } label: { Label("Quitar", systemImage: "xmark") }
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+            .listRowInsets(EdgeInsets())
+            .plainRow()
+        }
+        sectionTitle("Tus listas")
+        PlaylistShelf { openList = ListRef(id: $0) }
+            .listRowInsets(EdgeInsets())
+            .plainRow()
         sectionTitle("Explorar")
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
             ForEach(moods, id: \.title) { mood in
@@ -167,6 +217,34 @@ struct YouTubeView: View {
             ForEach(library.favorites) { song in songRow(song, list: library.favorites) }
         }
 
+        let top = stats.topSongs
+        if !top.isEmpty {
+            sectionTitle("Lo que más escuchas")
+            SongShelf(songs: top, currentID: player.current?.id, onPlay: { player.play(top, startAt: $0) },
+                      onAction: shelfAction)
+                .listRowInsets(EdgeInsets())
+                .plainRow()
+            let artists = stats.topArtists
+            if !artists.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(artists, id: \.name) { artist in
+                            Button { Theme.tap(); query = artist.name; runSearch(artist.name) } label: {
+                                Label(artist.name, systemImage: "person.wave.2.fill")
+                                    .font(.subheadline.weight(.medium))
+                                    .padding(.horizontal, 12).frame(height: 36)
+                                    .background(Theme.surface, in: Capsule())
+                            }
+                            .buttonStyle(Pressable())
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
+                .plainRow()
+            }
+        }
+
         if !library.recent.isEmpty {
             sectionTitle("Escuchado recientemente")
             ForEach(library.recent.prefix(15)) { song in songRow(song) }
@@ -184,6 +262,60 @@ struct YouTubeView: View {
             .padding(.vertical, 36)
             .padding(.horizontal, 24)
             .plainRow()
+        }
+    }
+
+    // MARK: - Para ti
+
+    @ViewBuilder
+    private var forYouSection: some View {
+        if forYou.hasTaste || !forYou.mix.isEmpty {
+            HStack {
+                sectionTitleText("Para ti")
+                Spacer()
+                Button {
+                    Theme.tap()
+                    Task { await forYou.refresh() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 32, height: 32)
+                        .background(Theme.surfaceStrong, in: Circle())
+                        .rotationEffect(.degrees(forYou.isLoading ? 180 : 0))
+                        .animation(forYou.isLoading ? .linear(duration: 0.6).repeatForever(autoreverses: false) : .default,
+                                   value: forYou.isLoading)
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Nuevas sugerencias")
+            }
+            .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+            .plainRow()
+            ForYouCard(forYou: forYou) { player.play(forYou.mix, startAt: 0) }
+                .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 6, trailing: 20))
+                .plainRow()
+            ForEach(forYou.shelves) { shelf in
+                Text(shelf.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 6, trailing: 20))
+                    .plainRow()
+                SongShelf(songs: shelf.songs, currentID: player.current?.id,
+                          onPlay: { player.play(shelf.songs, startAt: $0) }, onAction: shelfAction, canHide: true)
+                    .listRowInsets(EdgeInsets())
+                    .plainRow()
+            }
+        }
+    }
+
+    private func shelfAction(_ action: SongAction, _ song: YouTubeSong) {
+        switch action {
+        case .playNext: player.playNext(song)
+        case .addToQueue: player.addToQueue(song)
+        case .favorite: library.toggleFavorite(song)
+        case .addToList: addToList = song
+        case .hide:
+            forYou.hide(song)
+            player.announce("No te sugeriré «\(song.title)»")
         }
     }
 
@@ -221,6 +353,8 @@ struct YouTubeView: View {
             case .playNext: player.playNext(song)
             case .addToQueue: player.addToQueue(song)
             case .favorite: library.toggleFavorite(song)
+            case .addToList: addToList = song
+            case .hide: forYou.hide(song)
             }
         }
         .contentShape(Rectangle())
@@ -257,6 +391,7 @@ struct YouTubeView: View {
                 results = found
                 resultsFor = q
                 searching = false
+                if !found.isEmpty { SearchHistory.shared.add(q) }
                 if found.isEmpty { failed = "No hay resultados para «\(q)»." }
                 Log.add("Búsqueda «\(q)»: \(found.count) canciones")
             } catch {
@@ -269,7 +404,7 @@ struct YouTubeView: View {
     }
 }
 
-enum SongAction { case playNext, addToQueue, favorite }
+enum SongAction { case playNext, addToQueue, favorite, addToList, hide }
 
 struct YouTubeRow: View {
     let song: YouTubeSong
@@ -299,9 +434,10 @@ struct YouTubeRow: View {
                 Button { onAction(.playNext) } label: { Label("Reproducir a continuación", systemImage: "text.insert") }
                 Button { onAction(.addToQueue) } label: { Label("Añadir a la cola", systemImage: "text.badge.plus") }
                 Button { onAction(.favorite) } label: {
-                    Label(isFavorite ? "Quitar de favoritas" : "Añadir a favoritas",
+                    Label(isFavorite ? "Quitar Me gusta" : "Me gusta",
                           systemImage: isFavorite ? "heart.slash" : "heart")
                 }
+                Button { onAction(.addToList) } label: { Label("Añadir a una lista…", systemImage: "music.note.list") }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 15, weight: .semibold))

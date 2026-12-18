@@ -13,6 +13,12 @@ App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 - Ecualizador de 10 bandas con 17 estilos y preamplificador para tu música guardada (botón de ajustes en la pantalla de la canción).
 - Al poner una fuente se pausa la otra. Llamadas, Siri y auriculares desconectados se respetan.
 
+### Novedades 3.3
+- **Para ti**: sugerencias según tus gustos. Parte de tus Me gusta, de lo que más escuchas y de lo último que pusiste; pide a YouTube Music canciones parecidas y quita lo que ya conoces, lo que sueles saltar y lo marcado «No me interesa». «Tu mezcla» y estanterías «Porque te gusta…» y «Más de…».
+- **Me gusta** en todas partes: tu música y YouTube, reproductor, mini reproductor, modo conducción y CarPlay («Ahora suena»).
+- **Buscar en el coche**: por voz (micrófono del coche o del iPhone), búsquedas recientes y estilos de un toque. En CarPlay, pestañas Para ti, Buscar, Biblioteca y Tu música. (Apple no permite teclado en CarPlay a las apps de música.)
+- **Listas propias**, **Lo que más escuchas** (canciones y artistas) y **gestos** (doble toque en la carátula = Me gusta; deslizar = cambiar de canción).
+
 ### Novedades 3.2
 - **No se pausa al salir de la app ni al bloquear**: iOS a veces pausa el vídeo antes de avisar a la app; ahora se detecta (visibilidad real de la página + comprobación en la app) y vuelve a sonar al momento. «Solo audio» quita la pista de vídeo para que iOS lo trate como música.
 - **Ajustes** (pestaña nueva): fundido entre canciones (0–12 s), pausa/play suaves, volumen uniforme, mono y balance; calidad de YouTube (ahorro de datos / automática / alta), solo audio, seguir con canciones parecidas; seguir donde lo dejaste, pausar al desconectar; temporizador; conducción.
@@ -31,6 +37,8 @@ MultiPlay/
   App/AppSettings.swift        ajustes (fundido, calidad, conducción…)
   App/SleepTimer.swift         temporizador y fundidos de volumen
   App/PlaybackMemory.swift     seguir donde lo dejaste
+  App/Taste.swift              Me gusta, lo más escuchado, búsquedas, listas y Para ti
+  App/VoiceSearch.swift        búsqueda por voz
   CarPlay/                     listas y «Ahora suena» de CarPlay
   Local/LocalLibrary.swift     canciones guardadas (archivos + app Música) y carátulas
   Local/LocalPlayer.swift      reproductor, cola, pantalla bloqueada

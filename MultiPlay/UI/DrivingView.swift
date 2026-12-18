@@ -54,10 +54,11 @@ struct DrivingControls<P: PlayerControls>: View {
     @ObservedObject var player: P
     @ObservedObject private var mode = DrivingMode.shared
     @ObservedObject private var library = YouTubeLibrary.shared
+    @ObservedObject private var likes = LocalLikes.shared
     @ObservedObject private var timer = SleepTimer.shared
+    @ObservedObject private var voice = VoiceSearch.shared
+    @ObservedObject private var forYou = ForYou.shared
     @State private var drag: CGFloat = 0
-
-    private var youtubeSong: YouTubeSong? { (player as? YouTubePlayer)?.current }
 
     var body: some View {
         GeometryReader { geo in
@@ -84,6 +85,7 @@ struct DrivingControls<P: PlayerControls>: View {
                     footer.padding(.horizontal, 24).padding(.bottom, 12)
                 }
                 .offset(x: drag * 0.35)
+                if voice.state != .idle { VoiceOverlay(voice: voice) }
             }
             .contentShape(Rectangle())
             .gesture(
@@ -114,7 +116,14 @@ struct DrivingControls<P: PlayerControls>: View {
                 .font(.headline)
                 .foregroundStyle(Theme.secondary)
             Spacer()
-            Color.clear.frame(width: 64, height: 56)
+            Button { Theme.tap(); voice.listenAndPlay() } label: {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(.black)
+                    .frame(width: 64, height: 56)
+                    .background(Theme.accent, in: Capsule())
+            }
+            .accessibilityLabel("Buscar con la voz")
         }
         .buttonStyle(Pressable())
         .padding(.horizontal, 20)
@@ -173,16 +182,25 @@ struct DrivingControls<P: PlayerControls>: View {
 
     private var footer: some View {
         HStack(spacing: 14) {
-            if let song = youtubeSong {
-                let favorite = library.isFavorite(song)
-                pill(favorite ? "heart.fill" : "heart", favorite ? "Favorita" : "Me gusta", on: favorite) {
-                    library.toggleFavorite(song)
-                }
+            if player.hasTrack {
+                pill(player.isLiked ? "heart.fill" : "heart", "Me gusta", on: player.isLiked) { player.toggleLike() }
             }
-            pill("shuffle", "Aleatorio", on: player.shuffle) { player.toggleShuffle() }
+            pill("sparkles", "Para ti", on: false) { playForYou() }
             pill("moon.fill", timer.isActive ? timer.summary : "30 min", on: timer.isActive) {
                 timer.isActive ? timer.cancel() : timer.start(minutes: 30)
             }
+        }
+    }
+
+    /// Pone tu mezcla «Para ti» (si aún no hay, tus favoritas en aleatorio).
+    private func playForYou() {
+        if !forYou.mix.isEmpty {
+            YouTubePlayer.shared.play(forYou.mix, startAt: 0)
+        } else if !library.favorites.isEmpty {
+            YouTubePlayer.shared.play(library.favorites.shuffled(), startAt: 0)
+            forYou.refreshIfStale()
+        } else {
+            YouTubePlayer.shared.announce("Marca canciones con ♥ y te sugeriré otras")
         }
     }
 

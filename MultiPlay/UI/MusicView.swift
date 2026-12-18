@@ -6,11 +6,13 @@ struct MusicView: View {
     @Binding var showPlayer: Bool
     @ObservedObject private var library = LocalLibrary.shared
     @ObservedObject private var player = LocalPlayer.shared
+    @ObservedObject private var likes = LocalLikes.shared
     @State private var query = ""
+    @State private var onlyLiked = false
     @State private var importing = false
 
     private var songs: [Song] {
-        let all = library.songs
+        let all = onlyLiked ? library.songs.filter { likes.ids.contains($0.id) } : library.songs
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return all }
         return all.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.artist.localizedCaseInsensitiveContains(q) }
@@ -33,7 +35,8 @@ struct MusicView: View {
             }
 
             ForEach(Array(list.enumerated()), id: \.element.id) { position, song in
-                SongRow(song: song, isCurrent: player.current == song, isPlaying: player.isPlaying)
+                SongRow(song: song, isCurrent: player.current == song, isPlaying: player.isPlaying,
+                        isLiked: likes.ids.contains(song.id))
                     .contentShape(Rectangle())
                     .onTapGesture {
                         guard song.isPlayable else { return }
@@ -42,6 +45,19 @@ struct MusicView: View {
                     }
                     .listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 5, trailing: 16))
                     .plainRow()
+                    .swipeActions(edge: .leading) {
+                        let liked = likes.ids.contains(song.id)
+                        Button { Theme.tap(); likes.toggle(song) } label: {
+                            Label(liked ? "Quitar" : "Me gusta", systemImage: liked ? "heart.slash" : "heart.fill")
+                        }
+                        .tint(Theme.violet)
+                    }
+                    .contextMenu {
+                        let liked = likes.ids.contains(song.id)
+                        Button { likes.toggle(song) } label: {
+                            Label(liked ? "Quitar Me gusta" : "Me gusta", systemImage: liked ? "heart.slash" : "heart")
+                        }
+                    }
                     .swipeActions(edge: .trailing) {
                         if song.isImported {
                             Button(role: .destructive) { library.delete(song) } label: { Label("Borrar", systemImage: "trash") }
@@ -88,8 +104,27 @@ struct MusicView: View {
                         player.play(songs, startAt: Int.random(in: 0..<max(songs.count, 1)), shuffled: true)
                     }
                 }
-                Text(count == 1 ? "1 canción" : "\(count) canciones")
-                    .font(.footnote).foregroundStyle(Theme.tertiary)
+                HStack {
+                    Text(count == 1 ? "1 canción" : "\(count) canciones")
+                        .font(.footnote).foregroundStyle(Theme.tertiary)
+                    Spacer()
+                    if !likes.ids.isEmpty || onlyLiked {
+                        Button {
+                            Theme.tap()
+                            withAnimation(.easeOut(duration: 0.15)) { onlyLiked.toggle() }
+                        } label: {
+                            Label("Me gusta", systemImage: onlyLiked ? "heart.fill" : "heart")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 12).frame(height: 30)
+                                .foregroundStyle(onlyLiked ? Color.black : Color.white)
+                                .background {
+                                    if onlyLiked { Capsule().fill(Theme.accent) } else { Capsule().fill(Theme.surfaceStrong) }
+                                }
+                        }
+                        .buttonStyle(Pressable())
+                        .accessibilityLabel(onlyLiked ? "Ver todas" : "Ver solo Me gusta")
+                    }
+                }
             }
         }
     }
@@ -133,6 +168,7 @@ struct SongRow: View {
     let song: Song
     let isCurrent: Bool
     let isPlaying: Bool
+    var isLiked = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -142,8 +178,13 @@ struct SongRow: View {
                     .font(.body.weight(isCurrent ? .semibold : .regular))
                     .foregroundStyle(isCurrent ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.white))
                     .lineLimit(1)
-                Text(song.isPlayable ? song.artist : "\(song.artist) · protegida por Apple Music")
-                    .font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                HStack(spacing: 4) {
+                    if isLiked {
+                        Image(systemName: "heart.fill").font(.system(size: 9)).foregroundStyle(Theme.violet)
+                    }
+                    Text(song.isPlayable ? song.artist : "\(song.artist) · protegida por Apple Music")
+                        .font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
             if isCurrent {

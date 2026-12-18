@@ -19,7 +19,11 @@ struct PrismaApp: App {
             // «Seguir donde lo dejaste» (no durante las pruebas automáticas).
             if !testing { DispatchQueue.main.async { PlaybackMemory.restoreIfWanted() } }
         }
-        if !testing { PlaybackMemory.start() }
+        if !testing {
+            PlaybackMemory.start()
+            // Sugerencias «Para ti» al abrir (si las guardadas tienen más de unas horas).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { ForYou.shared.refreshIfStale() }
+        }
     }
 
     var body: some Scene {
