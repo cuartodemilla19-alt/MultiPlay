@@ -210,57 +210,60 @@ struct CassettePlayerView<P: PlayerControls>: View {
         .onChange(of: player.nowTitle) { _ in Haptics.latch() }   // entra otra cinta
     }
 
-    /// De pie: la cinta en vertical, las teclas al lado y la pantalla debajo.
+    /// De pie, como un walkman de verdad: la ventana con la cinta ocupa casi todo el aparato, las
+    /// teclas grandes salen por el canto derecho y abajo van la pantalla y los botones pequeños.
     private func portrait(_ size: CGSize) -> some View {
-        let keysWidth: CGFloat = min(84, size.width * 0.21)
-        let doorWidth = size.width - 32 - keysWidth - 12
-        let doorHeight = max(size.height - 330, 200)
-        return VStack(spacing: 12) {
-            header
-            HStack(alignment: .top, spacing: 12) {
-                door(width: doorWidth, height: doorHeight, upright: true)
-                sideKeys(height: doorHeight).frame(width: keysWidth)
+        let keysWidth: CGFloat = min(64, size.width * 0.16)
+        return VStack(spacing: 8) {
+            header(compact: false).padding(.horizontal, 12)
+            GeometryReader { area in
+                HStack(spacing: 8) {
+                    door(width: max(area.size.width - keysWidth - 16, 120), height: area.size.height, upright: true)
+                    edgeKeys(vertical: true, thickness: keysWidth, length: area.size.height)
+                }
+                .padding(.leading, 8)
             }
-            lcd
-            volume
-            smallButtons
+            lcd.padding(.horizontal, 10)
+            smallButtons().padding(.horizontal, 12)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 6)
+        .padding(.top, 2)
+        .padding(.bottom, 4)
         .frame(width: size.width, height: size.height, alignment: .top)
     }
 
-    /// De costado, como un walkman tumbado: la cinta acostada a la izquierda, en medio la pantalla con
-    /// los datos y los botones, y las teclas grandes a la derecha. Ocupa todo el ancho.
+    /// De costado, como un walkman tumbado: las teclas pasan al canto de arriba, la cinta acostada
+    /// ocupa casi todo y a la derecha van la pantalla y los botones pequeños.
     private func landscape(_ size: CGSize) -> some View {
-        let keysWidth: CGFloat = 80
-        let panelWidth = min(max(size.width * 0.36, 280), 350)
-        let height = max(size.height - 58, 200)
-        let doorWidth = max(size.width - 24 - keysWidth - panelWidth - 24, 200)
-        return VStack(spacing: 8) {
-            header
-            HStack(alignment: .top, spacing: 12) {
-                door(width: doorWidth, height: height, upright: false)
-                VStack(spacing: 8) {
-                    lcd
-                    Spacer(minLength: 0)
-                    volume
-                    smallButtons
+        let panelWidth = min(max(size.width * 0.30, 220), 260)
+        let keysHeight: CGFloat = min(58, size.height * 0.16)
+        return HStack(spacing: 10) {
+            VStack(spacing: 6) {
+                GeometryReader { row in
+                    edgeKeys(vertical: false, thickness: keysHeight, length: row.size.width)
                 }
-                .frame(width: panelWidth, height: height)
-                sideKeys(height: height).frame(width: keysWidth)
+                .frame(height: keysHeight)
+                GeometryReader { area in
+                    door(width: area.size.width, height: area.size.height, upright: false)
+                }
             }
+            VStack(spacing: 8) {
+                header(compact: true)
+                lcd
+                Spacer(minLength: 0)
+                smallButtons(twoRows: true).padding(.horizontal, 6)
+            }
+            .frame(width: panelWidth)
+            .padding(.vertical, 6)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 4)
+        .padding(.leading, 8)
+        .padding(.trailing, 4)
         .padding(.bottom, 4)
         .frame(width: size.width, height: size.height, alignment: .top)
     }
 
     // MARK: Cabecera
 
-    private var header: some View {
+    private func header(compact: Bool) -> some View {
         HStack(alignment: .center, spacing: 10) {
             Button { Haptics.button(); dismiss() } label: {
                 Image(systemName: "chevron.down")
@@ -273,13 +276,13 @@ struct CassettePlayerView<P: PlayerControls>: View {
             .accessibilityLabel("Cerrar")
             VStack(alignment: .leading, spacing: 0) {
                 Text("PRISMA")
-                    .font(.system(size: 30, weight: .black, design: .rounded)).italic()
+                    .font(.system(size: compact ? 20 : 24, weight: .black, design: .rounded)).italic()
                     .tracking(2)
                     .foregroundStyle(skin.ink)
                     .shadow(color: .white.opacity(0.35), radius: 0, x: 0, y: 1)
                     .shadow(color: .black.opacity(0.35), radius: 0, x: 0, y: -1)
-                Text("STEREO CASSETTE PLAYER · AUTO REVERSE")
-                    .font(.system(size: 8, weight: .bold)).tracking(1)
+                Text(compact ? "STEREO · AUTO REVERSE" : "STEREO CASSETTE PLAYER · AUTO REVERSE")
+                    .font(.system(size: 7, weight: .bold)).tracking(1)
                     .foregroundStyle(skin.ink.opacity(0.7))
             }
             Spacer()
@@ -305,7 +308,8 @@ struct CassettePlayerView<P: PlayerControls>: View {
     // MARK: Compartimento de la cinta
 
     private func door(width: CGFloat, height: CGFloat, upright: Bool) -> some View {
-        let inner = CGSize(width: width - 28, height: height - 44)
+        // Marco fino: la cinta ocupa casi toda la ventana (abajo queda sitio para el rótulo EJECT).
+        let inner = CGSize(width: max(width - 14, 60), height: max(height - 30, 60))
         // De pie, la cinta va en vertical (su lado largo ocupa el alto de la ventana); de costado, acostada.
         let long = upright ? min(inner.height, inner.width * 1.58) : min(inner.width, inner.height * 1.58)
         let short = long / 1.58
@@ -358,11 +362,15 @@ struct CassettePlayerView<P: PlayerControls>: View {
         .accessibilityLabel(player.hasTrack ? "Cinta: \(player.nowTitle), \(player.nowArtist)" : "Sin cinta")
     }
 
-    // MARK: Teclas del lateral
+    // MARK: Teclas del canto
 
-    private func sideKeys(height: CGFloat) -> some View {
-        let keyHeight = (height - 22 - 3 * 10) / 4
-        return VStack(spacing: 10) {
+    /// Las cuatro teclas grandes, en el canto del aparato: a la derecha de pie (en columna) o arriba de
+    /// costado (en fila). El panel sale por el borde de la pantalla, como si fuera el lateral del walkman.
+    private func edgeKeys(vertical: Bool, thickness: CGFloat, length: CGFloat) -> some View {
+        let spacing: CGFloat = 8
+        let keyHeight = vertical ? max((length - 16 - 3 * spacing) / 4, 34) : max(thickness - 10, 30)
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: spacing)) : AnyLayout(HStackLayout(spacing: spacing))
+        return layout {
             SideKey(face: player.isPlaying ? CassetteSkin.playLit : skin.keyFace, ink: player.isPlaying ? .black : skin.keyInk,
                     latched: player.isPlaying, height: keyHeight, label: player.isPlaying ? "Pausa" : "Reproducir",
                     onTap: {
@@ -387,14 +395,18 @@ struct CassettePlayerView<P: PlayerControls>: View {
                 keyLabel(player.isPlaying ? "stop.fill" : "eject.fill", player.isPlaying ? "STOP" : "EJECT")
             }
         }
-        .padding(.vertical, 11)
-        .padding(.horizontal, 8)
-        .frame(height: height)
+        .padding(vertical ? .vertical : .horizontal, 8)
+        .padding(vertical ? .leading : .top, 6)
+        .padding(vertical ? .trailing : .bottom, 4)
+        .frame(width: vertical ? thickness : length, height: vertical ? length : thickness)
         .background {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(LinearGradient(colors: [skin.panel.opacity(0.95), skin.panel.opacity(0.75)], startPoint: .leading, endPoint: .trailing))
+                .fill(LinearGradient(colors: [skin.panel.opacity(0.95), skin.panel.opacity(0.75)],
+                                     startPoint: vertical ? .leading : .bottom, endPoint: vertical ? .trailing : .top))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.black.opacity(0.35), lineWidth: 1.5))
-                .shadow(color: .black.opacity(0.35), radius: 6, x: -2, y: 3)
+                .shadow(color: .black.opacity(0.35), radius: 6, x: vertical ? -2 : 0, y: 3)
+                // Se mete por el borde de la pantalla: solo se ven las esquinas de dentro.
+                .padding(vertical ? .trailing : .top, -40)
         }
     }
 
@@ -439,29 +451,36 @@ struct CassettePlayerView<P: PlayerControls>: View {
         let total = max(player.duration, 0)
         let now = scrub ?? player.elapsed
         return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 Text(player.trackCount > 0 ? String(format: "TRK %02ld/%02ld", player.trackNumber, player.trackCount) : "TRK --")
-                Text(isYouTube ? "YT" : "TAPE").opacity(player.hasTrack ? 1 : 0.2)
-                Spacer()
-                Text(!player.hasTrack ? "■ STOP" : player.isPlaying ? "▶ PLAY" : (player.isBuffering ? "… LOAD" : "❚❚ PAUSE"))
+                Text(isYouTube ? "UNL" : "TAPE").opacity(player.hasTrack ? 1 : 0.2)
+                Spacer(minLength: 4)
+                indicator("SHUF", on: player.shuffle)
+                indicator(player.repeatMode == .one ? "RPT1" : "RPT", on: player.repeatMode != .off)
+                indicator("♥", on: player.isLiked)
+                Text(motor.winding > 0 ? "▶▶ FF" : motor.winding < 0 ? "◀◀ REW"
+                     : !player.hasTrack ? "■ STOP" : player.isPlaying ? "▶ PLAY" : (player.isBuffering ? "… LOAD" : "❚❚ PAUSE"))
             }
-            .font(.system(size: 11, weight: .bold, design: .monospaced))
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
             Marquee(text: player.nowTitle.isEmpty ? "INSERTA UNA CINTA" : player.nowTitle.uppercased(),
-                    font: .system(size: 17, weight: .bold, design: .monospaced), active: player.isPlaying)
-                .frame(height: 22)
+                    font: .system(size: 16, weight: .bold, design: .monospaced), active: player.isPlaying)
+                .frame(height: 20)
             Text(player.nowArtist.isEmpty ? " " : player.nowArtist.uppercased())
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .lineLimit(1)
                 .opacity(0.8)
-            HStack(alignment: .center, spacing: 10) {
-                Text(Theme.time(now)).font(.system(size: 24, weight: .bold, design: .monospaced))
+            HStack(alignment: .center, spacing: 8) {
+                Text(Theme.time(now)).font(.system(size: 20, weight: .bold, design: .monospaced))
                 LevelMeter(active: player.isPlaying)
-                    .frame(height: 18)
+                    .frame(height: 16)
                 Text("-" + Theme.time(max(total - now, 0))).font(.system(size: 11, weight: .semibold, design: .monospaced))
+                TapeCounter(value: counter)
             }
             SegmentBar(value: progress, color: CassetteSkin.lcdText)
-                .frame(height: 9)
-                .padding(.vertical, 5)
+                .frame(height: 8)
+                .padding(.vertical, 4)
                 .overlay {
                     GeometryReader { bar in
                         Color.clear.contentShape(Rectangle())
@@ -486,19 +505,17 @@ struct CassettePlayerView<P: PlayerControls>: View {
                 .accessibilityAdjustableAction { direction in
                     player.seek(to: min(max(player.elapsed + (direction == .increment ? 10 : -10), 0), total))
                 }
-            HStack(spacing: 10) {
-                indicator("SHUF", on: player.shuffle)
-                indicator(player.repeatMode == .one ? "RPT1" : "RPT", on: player.repeatMode != .off)
-                indicator("♥", on: player.isLiked)
-                indicator(motor.winding > 0 ? "FF ▶▶" : "◀◀ REW", on: motor.winding != 0)
-                Spacer()
-                Text("CNT").font(.system(size: 9, weight: .heavy, design: .monospaced)).opacity(0.6)
-                TapeCounter(value: counter)
+            // Volumen en la propia pantalla (el del iPhone; también deja elegir altavoz o AirPlay).
+            HStack(spacing: 8) {
+                Text("VOL").font(.system(size: 9, weight: .heavy, design: .monospaced)).opacity(0.7)
+                SystemVolume(tint: UIColor(CassetteSkin.lcdText))
+                    .frame(height: 22)
+                    .accessibilityLabel("Volumen")
             }
         }
         .foregroundStyle(CassetteSkin.lcdText)
         .shadow(color: CassetteSkin.lcdText.opacity(0.45), radius: 3)
-        .padding(12)
+        .padding(10)
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(CassetteSkin.lcdBack)
@@ -515,36 +532,49 @@ struct CassettePlayerView<P: PlayerControls>: View {
             .opacity(on ? 1 : 0.16)
     }
 
-    // MARK: Volumen y botones pequeños
+    // MARK: Botones pequeños
 
-    private var volume: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "speaker.fill").font(.system(size: 11, weight: .bold))
-            SystemVolume(tint: UIColor(skin.stripe))
-                .frame(height: 28)
-            Image(systemName: "speaker.wave.3.fill").font(.system(size: 11, weight: .bold))
+    /// En una fila (de pie) o en dos (de costado, en la columna de la derecha).
+    private func smallButtons(twoRows: Bool = false) -> some View {
+        Group {
+            if twoRows {
+                VStack(spacing: 8) {
+                    HStack { likeKey; Spacer(); shuffleKey; Spacer(); repeatKey }
+                    HStack { soundKey; Spacer(); finishMenu; Spacer(); queueKey }
+                }
+            } else {
+                HStack {
+                    likeKey; Spacer(); shuffleKey; Spacer(); repeatKey; Spacer()
+                    soundKey; Spacer(); finishMenu; Spacer(); queueKey
+                }
+            }
         }
-        .foregroundStyle(skin.ink.opacity(0.85))
-        .padding(.horizontal, 14)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(Color.black.opacity(0.22)))
-        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Volumen")
+        .onChange(of: settings.cassetteFinish) { _ in Haptics.latch() }
     }
 
-    private var smallButtons: some View {
-        HStack {
-            RoundKey(symbol: player.isLiked ? "heart.fill" : "heart", on: player.isLiked, skin: skin,
-                     label: player.isLiked ? "Quitar Me gusta" : "Me gusta") { player.toggleLike() }
-            Spacer()
-            RoundKey(symbol: "shuffle", on: player.shuffle, skin: skin, label: "Aleatorio") { player.toggleShuffle() }
-            Spacer()
-            RoundKey(symbol: player.repeatMode == .one ? "repeat.1" : "repeat", on: player.repeatMode != .off, skin: skin,
-                     label: "Repetir") { player.cycleRepeat() }
-            Spacer()
-            RoundKey(symbol: "slider.vertical.3", on: false, skin: skin, label: "Ecualizador") { showSound = true }
-            Spacer()
+    private var likeKey: some View {
+        RoundKey(symbol: player.isLiked ? "heart.fill" : "heart", on: player.isLiked, skin: skin,
+                 label: player.isLiked ? "Quitar Me gusta" : "Me gusta") { player.toggleLike() }
+    }
+
+    private var shuffleKey: some View {
+        RoundKey(symbol: "shuffle", on: player.shuffle, skin: skin, label: "Aleatorio") { player.toggleShuffle() }
+    }
+
+    private var repeatKey: some View {
+        RoundKey(symbol: player.repeatMode == .one ? "repeat.1" : "repeat", on: player.repeatMode != .off, skin: skin,
+                 label: "Repetir") { player.cycleRepeat() }
+    }
+
+    private var soundKey: some View {
+        RoundKey(symbol: "slider.vertical.3", on: false, skin: skin, label: "Ecualizador") { showSound = true }
+    }
+
+    private var queueKey: some View {
+        RoundKey(symbol: "list.bullet", on: false, skin: skin, label: "A continuación") { showQueue = true }
+    }
+
+    private var finishMenu: some View {
             Menu {
                 Picker("Acabado", selection: $settings.cassetteFinish) {
                     ForEach(AppSettings.CassetteFinish.allCases) { Text($0.title).tag($0) }
@@ -563,10 +593,6 @@ struct CassettePlayerView<P: PlayerControls>: View {
             }
             .simultaneousGesture(TapGesture().onEnded { Haptics.button() })
             .accessibilityLabel("Color y vista")
-            Spacer()
-            RoundKey(symbol: "list.bullet", on: false, skin: skin, label: "A continuación") { showQueue = true }
-        }
-        .onChange(of: settings.cassetteFinish) { _ in Haptics.latch() }
     }
 }
 

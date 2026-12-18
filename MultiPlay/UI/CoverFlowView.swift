@@ -66,19 +66,27 @@ struct CoverFlowView: View {
     private func landscape(_ geo: GeometryProxy) -> some View {
         let insets = geo.safeAreaInsets
         let side = max(insets.leading, insets.trailing)
-        let size = min(geo.size.height * 0.48, geo.size.width * 0.30)
-        return VStack(spacing: 0) {
-            topBar.padding(.horizontal, side)
+        // Las carátulas usan todo el alto; la barra de arriba y los datos del álbum van encima.
+        let size = min(geo.size.height * 0.60, geo.size.width * 0.36)
+        return ZStack {
             if albums.isEmpty {
-                Spacer()
-                empty
-                Spacer()
+                VStack { topBar; Spacer(); empty; Spacer() }
             } else {
                 strip(size: size)
                     // Más ancho que la zona segura: llega de borde a borde de la pantalla.
-                    .frame(width: geo.size.width + insets.leading + insets.trailing)
-                    .frame(maxHeight: .infinity)
-                landscapeInfo.padding(.horizontal, side + 8)
+                    .frame(width: geo.size.width + insets.leading + insets.trailing, height: geo.size.height)
+                    .offset(y: geo.size.height * 0.035)
+                VStack(spacing: 0) {
+                    topBar.padding(.top, -6)
+                    Spacer()
+                    landscapeInfo
+                        .padding(.horizontal, 8)
+                        .padding(.top, 14)
+                        .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+                            .padding(.horizontal, -side - 20)
+                            .padding(.bottom, -30)
+                            .allowsHitTesting(false))
+                }
             }
         }
         .frame(width: geo.size.width, height: geo.size.height)
@@ -109,7 +117,8 @@ struct CoverFlowView: View {
     }
 
     private func portrait(_ geo: GeometryProxy) -> some View {
-        let size = min(geo.size.width * 0.58, geo.size.height * 0.40)
+        // Carátula grande: casi todo el ancho, dejando sitio para los datos y los botones de abajo.
+        let size = max(min(geo.size.width * 0.80, (geo.size.height - 300) / 1.37), 160)
         return VStack(spacing: 0) {
                 topBar
                 if albums.isEmpty {
@@ -117,11 +126,11 @@ struct CoverFlowView: View {
                     empty
                     Spacer()
                 } else {
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 4)
                     strip(size: size)
-                        .frame(height: size * 1.45)
-                    info.padding(.top, 6)
-                    Spacer(minLength: 8)
+                        .frame(height: size * 1.40)
+                    info
+                    Spacer(minLength: 4)
                     scrubber.padding(.horizontal, 24)
                     CoverFlowNowPlaying(showPlayer: $showPlayer).padding(.top, 10)
                 }
