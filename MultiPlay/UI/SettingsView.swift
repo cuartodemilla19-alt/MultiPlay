@@ -8,6 +8,7 @@ struct SettingsView: View {
     @ObservedObject private var driving = DrivingMode.shared
     @State private var showEQ = false
     @State private var showLog = false
+    @State private var coverFlow: Album.Origin?
 
     var body: some View {
         NavigationStack {
@@ -15,6 +16,7 @@ struct SettingsView: View {
                 soundSection
                 youtubeSection
                 playbackSection
+                appearanceSection
                 timerSection
                 drivingSection
                 infoSection
@@ -25,6 +27,32 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showEQ) { EqualizerView(forYouTube: false) }
         .sheet(isPresented: $showLog) { LogView() }
+        .fullScreenCover(item: $coverFlow) { CoverFlowView(origin: $0) }
+    }
+
+    // MARK: - Apariencia
+
+    private var appearanceSection: some View {
+        Section {
+            Picker(selection: $settings.playerStyle) {
+                ForEach(AppSettings.PlayerStyle.allCases) { Text($0.title).tag($0) }
+            } label: {
+                label("recordingtape", "Reproductor")
+            }
+            if settings.playerStyle == .cassette {
+                Picker(selection: $settings.cassetteFinish) {
+                    ForEach(AppSettings.CassetteFinish.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    label("paintpalette", "Color del casete")
+                }
+            }
+            Button { coverFlow = .local } label: { label("square.stack.fill", "Álbumes de tu música").foregroundStyle(.white) }
+            Button { coverFlow = .youtube } label: { label("square.stack", "Álbumes de YouTube").foregroundStyle(.white) }
+        } header: {
+            Text("Apariencia")
+        } footer: {
+            Text("«Casete retro»: el reproductor a pantalla completa se convierte en un reproductor de casete portátil de los 80, con la cinta girando, pantalla LCD y teclas que se hunden. Álbumes: Cover Flow, desliza las carátulas y toca la del centro para ver sus canciones.")
+        }
     }
 
     // MARK: - Sonido

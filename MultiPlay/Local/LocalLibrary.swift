@@ -15,6 +15,11 @@ struct Song: Identifiable, Hashable {
     var duration: Double
     /// nil = no se puede reproducir (canción de Apple Music protegida o solo en la nube).
     var url: URL?
+    /// Álbum (vacío si el archivo no lo dice) y número de pista dentro del álbum (0 = desconocido).
+    var album: String = ""
+    var track: Int = 0
+    /// Artista del álbum (recopilatorios); vacío = el de la canción.
+    var albumArtist: String = ""
 
     var id: String {
         switch source {
@@ -107,25 +112,59 @@ final class LocalLibrary: ObservableObject {
         let asset = AVURLAsset(url: url)
         var title = url.deletingPathExtension().lastPathComponent
         var artist = "Archivo"
+        var album = ""
+        var track = 0
         var seconds = 0.0
         if let loaded = try? await asset.load(.commonMetadata, .duration) {
             let (metadata, duration) = loaded
             for item in metadata {
-                guard let key = item.commonKey, key == .commonKeyTitle || key == .commonKeyArtist,
+                guard let key = item.commonKey, key == .commonKeyTitle || key == .commonKeyArtist || key == .commonKeyAlbumName,
                       let value = try? await item.load(.stringValue), !value.isEmpty else { continue }
-                if key == .commonKeyTitle { title = value } else { artist = value }
+                switch key {
+                case .commonKeyTitle: title = value
+                case .commonKeyArtist: artist = value
+                default: album = value
+                }
             }
             let s = CMTimeGetSeconds(duration)
             if s.isFinite { seconds = s }
         }
-        return Song(source: .file(relative), title: title, artist: artist, duration: seconds, url: url)
+        if let all = try? await asset.load(.metadata) {
+            track = await trackNumber(in: all)
+        }
+        // Sin etiqueta de álbum: si está en una carpeta propia, esa carpeta hace de álbum.
+        if album.isEmpty {
+            let folder = (relative as NSString).deletingLastPathComponent
+            let name = (folder as NSString).lastPathComponent
+            if !name.isEmpty && name != "Música" && name != "Inbox" { album = name }
+        }
+        return Song(source: .file(relative), title: title, artist: artist, duration: seconds, url: url,
+                    album: album, track: track)
+    }
+
+    /// Número de pista de las etiquetas ID3 («3/12») o iTunes.
+    private static func trackNumber(in metadata: [AVMetadataItem]) async -> Int {
+        for item in metadata {
+            guard let id = item.identifier,
+                  id == .id3MetadataTrackNumber || id == .iTunesMetadataTrackNumber else { continue }
+            if let text = try? await item.load(.stringValue),
+               let n = Int(text.split(separator: "/").first?.trimmingCharacters(in: .whitespaces) ?? "") {
+                return n
+            }
+            if let number = try? await item.load(.numberValue) { return number.intValue }
+            if let data = try? await item.load(.dataValue), data.count >= 4 {
+                return Int(data[data.startIndex + 2]) << 8 | Int(data[data.startIndex + 3])   // iTunes: 0,0,n,n,total…
+            }
+        }
+        return 0
     }
 
     private static func scanDevice() -> [Song] {
         let items = MPMediaQuery.songs().items ?? []
         return items.map {
             Song(source: .library($0.persistentID), title: $0.title ?? "Sin título",
-                 artist: $0.artist ?? "Artista desconocido", duration: $0.playbackDuration, url: $0.assetURL)
+                 artist: $0.artist ?? "Artista desconocido", duration: $0.playbackDuration, url: $0.assetURL,
+                 album: $0.albumTitle ?? "", track: $0.albumTrackNumber, albumArtist: $0.albumArtist ?? "")
         }
         .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }

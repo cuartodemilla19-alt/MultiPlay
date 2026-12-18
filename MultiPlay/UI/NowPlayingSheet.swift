@@ -90,6 +90,15 @@ struct NowPlayingSheet<P: PlayerControls>: View {
                     Spacer()
                     sleepMenu
                     Spacer()
+                    Button { Theme.tap(); AppSettings.shared.playerStyle = .cassette } label: {
+                        Image(systemName: "recordingtape")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(Theme.secondary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(Pressable())
+                    .accessibilityLabel("Vista de casete retro")
+                    Spacer()
                     Button {
                         Theme.tap()
                         dismiss()

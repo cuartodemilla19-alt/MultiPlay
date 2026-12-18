@@ -31,6 +31,9 @@ protocol PlayerControls: ObservableObject {
     var shuffle: Bool { get }
     var repeatMode: RepeatMode { get }
     var upNext: [QueueEntry] { get }
+    /// Número de la canción en la cola (desde 1) y cuántas hay.
+    var trackNumber: Int { get }
+    var trackCount: Int { get }
     /// «Me gusta» de la canción que suena.
     var isLiked: Bool { get }
     func toggleLike()
@@ -49,6 +52,8 @@ extension LocalPlayer: PlayerControls {
     var nowArtwork: ArtworkSource { .song(current) }
     var sourceLabel: String { "Tu música" }
     var hasTrack: Bool { current != nil }
+    var trackNumber: Int { current == nil ? 0 : index + 1 }
+    var trackCount: Int { queue.count }
     var isBuffering: Bool { false }
     var isLiked: Bool { LocalLikes.shared.isLiked(current) }
     func toggleLike() {
@@ -70,6 +75,8 @@ extension YouTubePlayer: PlayerControls {
     var nowArtwork: ArtworkSource { .url(current?.thumbnailURL) }
     var sourceLabel: String { "YouTube · sin anuncios" }
     var hasTrack: Bool { current != nil }
+    var trackNumber: Int { current == nil ? 0 : index + 1 }
+    var trackCount: Int { queue.count }
     var isLiked: Bool { YouTubeLibrary.shared.isFavorite(current) }
     func toggleLike() {
         guard let song = current else { return }

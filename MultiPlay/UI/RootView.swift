@@ -47,14 +47,7 @@ struct RootView: View {
             .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 0.5) }
         }
         .sheet(isPresented: $showPlayer) {
-            Group {
-                if activity.source == .youtube {
-                    NowPlayingSheet(player: YouTubePlayer.shared)
-                } else {
-                    NowPlayingSheet(player: LocalPlayer.shared)
-                }
-            }
-            .presentationDragIndicator(.visible)
+            PlayerScreen().presentationDragIndicator(.visible)
         }
         .fullScreenCover(isPresented: $driving.isOn) { DrivingView() }
         .tint(Theme.cyan)
@@ -77,6 +70,35 @@ struct RootView: View {
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: youtube.notice)
+    }
+}
+
+/// El reproductor a pantalla completa de lo que suena, con el aspecto elegido (moderno o casete).
+struct PlayerScreen: View {
+    @ObservedObject private var activity = Activity.shared
+
+    var body: some View {
+        if activity.source == .youtube {
+            StyledPlayer(player: YouTubePlayer.shared)
+        } else {
+            StyledPlayer(player: LocalPlayer.shared)
+        }
+    }
+}
+
+struct StyledPlayer<P: PlayerControls>: View {
+    let player: P
+    @ObservedObject private var settings = AppSettings.shared
+
+    var body: some View {
+        ZStack {
+            if settings.playerStyle == .cassette {
+                CassettePlayerView(player: player).transition(.opacity)
+            } else {
+                NowPlayingSheet(player: player).transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: settings.playerStyle)
     }
 }
 

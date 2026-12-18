@@ -10,6 +10,7 @@ struct MusicView: View {
     @State private var query = ""
     @State private var onlyLiked = false
     @State private var importing = false
+    @State private var coverFlow = false
 
     private var songs: [Song] {
         let all = onlyLiked ? library.songs.filter { likes.ids.contains($0.id) } : library.songs
@@ -71,6 +72,7 @@ struct MusicView: View {
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await withCheckedContinuation { c in library.reload { c.resume() } } }
+        .fullScreenCover(isPresented: $coverFlow) { CoverFlowView(origin: .local) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { library.importFiles(urls) }
         }
@@ -85,6 +87,16 @@ struct MusicView: View {
                 Text("Música").font(.system(size: 34, weight: .bold, design: .rounded))
                 Spacer()
                 if library.isLoading { ProgressView().tint(Theme.secondary) }
+                if !library.songs.isEmpty {
+                    Button { Theme.tap(); coverFlow = true } label: {
+                        Image(systemName: "square.stack.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 36, height: 36)
+                            .background(Theme.surfaceStrong, in: Circle())
+                    }
+                    .buttonStyle(Pressable())
+                    .accessibilityLabel("Álbumes en Cover Flow")
+                }
                 Button { importing = true } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 17, weight: .semibold))

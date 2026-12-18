@@ -272,8 +272,50 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 self?.showNowPlaying()
             })
         }
+        let albums = AlbumIndex.local(songs)
+        if albums.count > 1 {
+            let row = CPListItem(text: "Álbumes", detailText: "\(albums.count) álbumes", image: UIImage(systemName: "square.stack.fill"))
+            row.accessoryType = .disclosureIndicator
+            row.handler = { [weak self] _, done in
+                self?.pushAlbums(albums)
+                done()
+            }
+            quick.append(row)
+        }
         return [CPListSection(items: quick),
                 CPListSection(items: localRows(songs), header: "Canciones", sectionIndexTitle: nil)]
+    }
+
+    /// Álbumes con su carátula; al tocar uno se ven sus canciones.
+    func albumRows(_ albums: [Album]) -> [CPListItem] {
+        albums.prefix(Self.rowLimit).map { album in
+            let row = CPListItem(text: album.title, detailText: "\(album.artist) · \(songCount(album.count))",
+                                 image: UIImage(systemName: "square.stack"))
+            row.accessoryType = .disclosureIndicator
+            row.handler = { [weak self] _, done in
+                guard let self else { return done() }
+                let shuffle = self.item("Aleatorio", songCount(album.count), "shuffle") { [weak self] in
+                    album.play(shuffled: true)
+                    self?.showNowPlaying()
+                }
+                let template = CPListTemplate(title: album.title,
+                                              sections: [CPListSection(items: [shuffle]),
+                                                         CPListSection(items: self.localRows(album.local))])
+                self.interfaceController?.pushTemplate(template, animated: true, completion: nil)
+                done()
+            }
+            if case .song(let first) = album.cover {
+                Task { @MainActor in
+                    if let image = await ArtworkLoader.shared.image(for: first) { row.setImage(image) }
+                }
+            }
+            return row
+        }
+    }
+
+    private func pushAlbums(_ albums: [Album]) {
+        let template = CPListTemplate(title: "Álbumes", sections: [CPListSection(items: albumRows(albums))])
+        interfaceController?.pushTemplate(template, animated: true, completion: nil)
     }
 
     func localRows(_ songs: [Song]) -> [CPListItem] {

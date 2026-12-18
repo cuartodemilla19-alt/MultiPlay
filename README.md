@@ -13,6 +13,11 @@ App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 - Ecualizador de 10 bandas con 17 estilos y preamplificador para tu música guardada (botón de ajustes en la pantalla de la canción).
 - Al poner una fuente se pausa la otra. Llamadas, Siri y auriculares desconectados se respetan.
 
+### Novedades 3.4
+- **Cover Flow**: tus álbumes como carátulas en 3D con reflejo (botón de las carátulas en Música y YouTube, o Ajustes → Apariencia). Desliza para pasar, toca la del centro para darle la vuelta y ver sus canciones. Tu música se agrupa por la etiqueta de álbum (o la carpeta); YouTube, por el álbum de tus Me gusta, listas y lo escuchado.
+- **Vista casete retro**: el reproductor a pantalla completa como un reproductor de casete portátil: la cinta gira mientras suena y sus bobinas se vacían y se llenan según avanza la canción; pantalla LCD (pista, tiempo, barra para avanzar), teclas mecánicas (PLAY se queda hundido), contador de cinta, volumen y cuatro acabados. Se activa con el icono de la cinta en el reproductor o en Ajustes → Apariencia.
+- CarPlay: «Álbumes» en Tu música.
+
 ### Novedades 3.3
 - **Para ti**: sugerencias según tus gustos. Parte de tus Me gusta, de lo que más escuchas y de lo último que pusiste; pide a YouTube Music canciones parecidas y quita lo que ya conoces, lo que sueles saltar y lo marcado «No me interesa». «Tu mezcla» y estanterías «Porque te gusta…» y «Más de…».
 - **Me gusta** en todas partes: tu música y YouTube, reproductor, mini reproductor, modo conducción y CarPlay («Ahora suena»).
@@ -39,6 +44,9 @@ MultiPlay/
   App/PlaybackMemory.swift     seguir donde lo dejaste
   App/Taste.swift              Me gusta, lo más escuchado, búsquedas, listas y Para ti
   App/VoiceSearch.swift        búsqueda por voz
+  App/Albums.swift             álbumes para el Cover Flow
+  UI/CoverFlowView.swift       Cover Flow
+  UI/CassettePlayerView.swift  vista casete retro
   CarPlay/                     listas y «Ahora suena» de CarPlay
   Local/LocalLibrary.swift     canciones guardadas (archivos + app Música) y carátulas
   Local/LocalPlayer.swift      reproductor, cola, pantalla bloqueada

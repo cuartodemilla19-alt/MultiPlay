@@ -20,6 +20,7 @@ struct YouTubeView: View {
     @ObservedObject private var playlists = PlaylistStore.shared
     @State private var openList: ListRef?
     @State private var addToList: YouTubeSong?
+    @State private var coverFlow = false
 
     private struct Mood: Hashable {
         let title: String
@@ -56,6 +57,7 @@ struct YouTubeView: View {
         .sheet(isPresented: $showLog) { LogView() }
         .sheet(item: $openList) { PlaylistView(listID: $0.id) }
         .sheet(item: $addToList) { AddToPlaylistView(song: $0) }
+        .fullScreenCover(isPresented: $coverFlow) { CoverFlowView(origin: .youtube) }
         .onAppear { forYou.refreshIfStale() }
         .onChange(of: query) { text in
             if text.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -79,6 +81,14 @@ struct YouTubeView: View {
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Theme.surfaceStrong, in: Capsule())
                     .foregroundStyle(Theme.cyan)
+                Button { Theme.tap(); coverFlow = true } label: {
+                    Image(systemName: "square.stack.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 36, height: 36)
+                        .background(Theme.surfaceStrong, in: Circle())
+                }
+                .buttonStyle(Pressable())
+                .accessibilityLabel("Álbumes en Cover Flow")
                 Menu {
                     Text(player.isReady ? "Reproductor listo" : "Preparando el reproductor…")
                     Button { showLog = true } label: { Label("Registro", systemImage: "doc.text") }

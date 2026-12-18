@@ -23,6 +23,31 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    /// Aspecto del reproductor a pantalla completa.
+    enum PlayerStyle: String, CaseIterable, Identifiable {
+        case modern, cassette
+        var id: String { rawValue }
+        var title: String { self == .modern ? "Moderno" : "Casete retro" }
+    }
+
+    /// Acabado del reproductor de casete.
+    enum CassetteFinish: String, CaseIterable, Identifiable {
+        case silver, graphite, blue, red
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .silver: return "Plata"
+            case .graphite: return "Grafito"
+            case .blue: return "Azul"
+            case .red: return "Rojo"
+            }
+        }
+    }
+
+    // Apariencia
+    @Published var playerStyle: PlayerStyle { didSet { save(playerStyle.rawValue, "playerStyle") } }
+    @Published var cassetteFinish: CassetteFinish { didSet { save(cassetteFinish.rawValue, "cassetteFinish") } }
+
     // Sonido
     /// Fundido entre canciones de tu música (0 = sin fundido).
     @Published var crossfade: Double { didSet { save(crossfade, "crossfade") } }
@@ -66,6 +91,8 @@ final class AppSettings: ObservableObject {
         pauseOnDisconnect = bool("pauseOnDisconnect", true)
         drivingAutoOpen = bool("drivingAutoOpen", false)
         drivingKeepAwake = bool("drivingKeepAwake", true)
+        playerStyle = PlayerStyle(rawValue: defaults.string(forKey: "set.playerStyle") ?? "") ?? .modern
+        cassetteFinish = CassetteFinish(rawValue: defaults.string(forKey: "set.cassetteFinish") ?? "") ?? .silver
     }
 
     private func save(_ value: Any, _ key: String) { defaults.set(value, forKey: "set." + key) }
