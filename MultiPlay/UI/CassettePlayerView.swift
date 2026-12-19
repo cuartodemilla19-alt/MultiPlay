@@ -648,7 +648,9 @@ struct CassettePlayerView<P: PlayerControls>: View {
                 if isYouTube {
                     Button { showKaraoke = true } label: { Label("Karaoke", systemImage: "music.mic") }
                 }
-                Button { switchStyle(.modern) } label: { Label("Vista moderna", systemImage: "rectangle.portrait") }
+                ForEach(AppSettings.PlayerStyle.allCases.filter { $0 != .cassette }) { style in
+                    Button { switchStyle(style) } label: { Label(style.title, systemImage: style.icon) }
+                }
             } label: {
                 Circle()
                     .fill(LinearGradient(colors: [skin.top, skin.bottom], startPoint: .top, endPoint: .bottom))
@@ -817,6 +819,12 @@ struct Marquee: View {
     let active: Bool
     @State private var textWidth: CGFloat = 0
 
+    init(text: String, font: Font, active: Bool) {
+        self.text = text
+        self.font = font
+        self.active = active
+    }
+
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
@@ -860,7 +868,7 @@ private struct TextWidthKey: PreferenceKey {
 struct LevelMeter: View {
     let active: Bool
     var color: Color = CassetteSkin.amber
-    private let segments = 12
+    let segments = 12
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !active)) { context in
@@ -1225,13 +1233,18 @@ struct PlayerPresenter: ViewModifier {
             .sheet(isPresented: shown(.modern)) {
                 screen.presentationDragIndicator(.visible)
             }
-            .fullScreenCover(isPresented: shown(.cassette)) {
+            .fullScreenCover(isPresented: fullScreen) {
                 screen
             }
     }
 
     private var screen: some View {
         PlayerScreen().environment(\.switchPlayerStyle, PlayerStyleSwitcher(run: switchTo))
+    }
+
+    private var fullScreen: Binding<Bool> {
+        Binding(get: { isShown && settings.playerStyle.isFullScreen },
+                set: { visible in if !visible && settings.playerStyle.isFullScreen { isShown = false } })
     }
 
     private func shown(_ style: AppSettings.PlayerStyle) -> Binding<Bool> {

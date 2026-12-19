@@ -90,10 +90,11 @@ struct StyledPlayer<P: PlayerControls>: View {
 
     var body: some View {
         ZStack {
-            if settings.playerStyle == .cassette {
-                CassettePlayerView(player: player).transition(.opacity)
-            } else {
-                NowPlayingSheet(player: player).transition(.opacity)
+            switch settings.playerStyle {
+            case .cassette: CassettePlayerView(player: player).transition(.opacity)
+            case .cd: CDPlayerView(player: player).transition(.opacity)
+            case .minimal: MinimalPlayerView(player: player).transition(.opacity)
+            case .modern: NowPlayingSheet(player: player).transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.3), value: settings.playerStyle)

@@ -92,14 +92,12 @@ struct NowPlayingSheet<P: PlayerControls>: View {
                     Spacer()
                     sleepMenu
                     Spacer()
-                    Button { Theme.tap(); switchStyle(.cassette) } label: {
-                        Image(systemName: "recordingtape")
+                    PlayerStyleMenu {
+                        Image(systemName: "rectangle.3.group")
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(Theme.secondary)
                             .frame(width: 44, height: 44)
                     }
-                    .buttonStyle(Pressable())
-                    .accessibilityLabel("Vista de casete retro")
                     if youtubeSong != nil {
                         Spacer()
                         Button { Theme.tap(); showKaraoke = true } label: {

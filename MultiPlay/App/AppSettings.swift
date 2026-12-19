@@ -25,9 +25,26 @@ final class AppSettings: ObservableObject {
 
     /// Aspecto del reproductor a pantalla completa.
     enum PlayerStyle: String, CaseIterable, Identifiable {
-        case modern, cassette
+        case modern, cassette, cd, minimal
         var id: String { rawValue }
-        var title: String { self == .modern ? "Moderno" : "Casete retro" }
+        var title: String {
+            switch self {
+            case .modern: return "Moderno"
+            case .cassette: return "Casete retro"
+            case .cd: return "Reproductor de CD"
+            case .minimal: return "Minimalista"
+            }
+        }
+        var icon: String {
+            switch self {
+            case .modern: return "rectangle.portrait"
+            case .cassette: return "recordingtape"
+            case .cd: return "opticaldisc"
+            case .minimal: return "circle"
+            }
+        }
+        /// Se abre a pantalla completa (las retro y la minimalista); la moderna, como hoja.
+        var isFullScreen: Bool { self != .modern }
     }
 
     /// Acabado del reproductor de casete.
