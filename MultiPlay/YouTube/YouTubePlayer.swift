@@ -50,6 +50,13 @@ final class YouTubePlayer: NSObject, ObservableObject {
     private var failures = 0
     private var radioSeed: String?
     private var loadingRadio = false
+    /// Quien elige lo que sigue en lugar de la radio (el DJ). Se suelta al poner otra cosa.
+    private var feed: (() async -> [YouTubeSong])?
+    private var feedAskedAt = -1
+    /// Se avisa cuando otra cosa sustituye a quien elegía lo siguiente.
+    var onFeedReplaced: (() -> Void)?
+    /// ¿Elige alguien (el DJ) lo que sigue?
+    var hasFeed: Bool { feed != nil }
     private var unshuffled: [YouTubeSong] = []
     private var lastCommand = Date.distantPast
     private var watchdog: DispatchWorkItem?
@@ -125,8 +132,15 @@ final class YouTubePlayer: NSObject, ObservableObject {
     // MARK: - Cola
 
     /// Pone a sonar `songs` desde `start`. Con `radio`, al acabarse sigue con canciones parecidas.
-    func play(_ songs: [YouTubeSong], startAt start: Int = 0, radio: Bool = true) {
+    func play(_ songs: [YouTubeSong], startAt start: Int = 0, radio: Bool = true,
+              feed: (() async -> [YouTubeSong])? = nil) {
         guard songs.indices.contains(start) else { return }
+        if self.feed != nil {
+            self.feed = nil
+            onFeedReplaced?()
+        }
+        self.feed = feed
+        feedAskedAt = -1
         takeOver()
         resumeAt = nil
         queue = songs
@@ -193,6 +207,25 @@ final class YouTubePlayer: NSObject, ObservableObject {
         extendWithRadioIfNeeded()
     }
 
+    /// Cambia lo que viene después de la canción que suena (el DJ cambia de rumbo).
+    func replaceUpcoming(_ songs: [YouTubeSong]) {
+        guard current != nil else { return }
+        queue = Array(queue[...index]) + songs.filter { $0.id != current?.id }
+        unshuffled = queue
+        feedAskedAt = -1
+        send("setQueue", items(queue), index)
+    }
+
+    /// El DJ deja de elegir: lo que suena sigue y, al acabarse, vuelve la radio normal.
+    func dropFeed() {
+        feed = nil
+        feedAskedAt = -1
+        radioSeed = nil
+    }
+
+    /// Baja (o devuelve) el volumen de la música mientras habla el DJ.
+    func duck(_ level: Int) { send("duck", level) }
+
     func cycleRepeat() {
         repeatMode = RepeatMode(rawValue: (repeatMode.rawValue + 1) % 3) ?? .off
         send("setRepeat", repeatMode.name)
@@ -217,6 +250,30 @@ final class YouTubePlayer: NSObject, ObservableObject {
 
     /// Quedan pocas canciones: se añaden otras parecidas (la «radio» de YouTube Music).
     private func extendWithRadioIfNeeded(force: Bool = false, then: ((Bool) -> Void)? = nil) {
+        if let feed {
+            // El DJ decide lo siguiente (aunque la radio automática esté apagada).
+            guard force || queue.count - index <= 3, !loadingRadio, force || feedAskedAt != queue.count
+            else { then?(false); return }
+            loadingRadio = true
+            feedAskedAt = queue.count
+            Task { [weak self] in
+                let songs = await feed()
+                await MainActor.run {
+                    guard let self else { return }
+                    self.loadingRadio = false
+                    let known = Set(self.queue.map(\.id))
+                    let fresh = songs.filter { !known.contains($0.id) }
+                    if !fresh.isEmpty {
+                        self.queue.append(contentsOf: fresh)
+                        self.unshuffled.append(contentsOf: fresh)
+                        self.send("append", self.items(fresh))
+                        Log.add("DJ: +\(fresh.count) canciones")
+                    }
+                    then?(!fresh.isEmpty)
+                }
+            }
+            return
+        }
         guard AppSettings.shared.autoRadio, radioSeed != "-", let seed = current ?? queue.last,
               force || queue.count - index <= 3,
               !loadingRadio, radioSeed != seed.id else { then?(false); return }
@@ -436,6 +493,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
             failures = 0
             cancelWatchdog()
             if let ms = Self.number(message["ms"]) { Log.add("Suena «\(current?.title ?? "")» (\(Int(ms)) ms)") }
+            if feed != nil, let song = current { Task { @MainActor in DJ.shared.songStarted(song) } }
             extendWithRadioIfNeeded()
         case "nudge":
             Log.add("«\(current?.title ?? id ?? "")» tardaba: \(message["what"] as? String ?? "empujón")")

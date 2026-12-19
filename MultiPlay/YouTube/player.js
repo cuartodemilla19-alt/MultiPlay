@@ -200,7 +200,7 @@
       p.loadVideoById({ videoId: item.id, startSeconds: start || 0 });
       quality();
       if (p.unMute) p.unMute();
-      if (p.setVolume) p.setVolume(100);
+      if (p.setVolume) p.setVolume(S.duck == null ? 100 : S.duck);
     } catch (e) {
       post({ ev: 'error', id: item.id, reason: 'load: ' + e });
       return false;
@@ -576,6 +576,20 @@
     setQuality: function (mode) { S.quality = mode === 'auto' || mode === 'alta' ? mode : 'datos'; quality(); },
     setStopAfter: function (on) { S.stopAfter = !!on; },
     karaoke: function (on) { setKaraoke(!!on); },
+    // Bajar la música mientras habla el DJ (y volver a subirla), con un fundido corto.
+    duck: function (level) {
+      var target = Math.max(0, Math.min(100, Number(level) || 0));
+      var from = S.duck == null ? 100 : S.duck;
+      S.duck = target >= 100 ? null : target;
+      clearInterval(S.duckTimer);
+      var step = 0, steps = 8;
+      S.duckTimer = setInterval(function () {
+        step += 1;
+        var p = player();
+        if (p && p.setVolume) p.setVolume(Math.round(from + (target - from) * step / steps));
+        if (step >= steps) clearInterval(S.duckTimer);
+      }, 50);
+    },
     resume: function () { if (S.want) play(); },
     remote: function (action, arg) { if (remote[action]) remote[action](arg); },   // para las pruebas
     report: function () { post({ ev: 'diag', id: S.current, text: diag() }); },

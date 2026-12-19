@@ -16,6 +16,8 @@ struct YouTubeView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var showLog = false
     @ObservedObject private var forYou = ForYou.shared
+    @ObservedObject private var dj = DJ.shared
+    @State private var showDJ = false
     @ObservedObject private var stats = ListeningStats.shared
     @ObservedObject private var history = SearchHistory.shared
     @ObservedObject private var playlists = PlaylistStore.shared
@@ -64,6 +66,7 @@ struct YouTubeView: View {
             .scrollDismissesKeyboard(.immediately)
         }
         .sheet(isPresented: $showLog) { LogView() }
+        .sheet(isPresented: $showDJ) { DJView() }
         .sheet(item: $openList) { PlaylistView(listID: $0.id) }
         .sheet(item: $addToList) { AddToPlaylistView(song: $0) }
         .fullScreenCover(isPresented: $coverFlow) { CoverFlowView(origin: .youtube) }
@@ -168,6 +171,11 @@ struct YouTubeView: View {
 
     @ViewBuilder
     private var home: some View {
+        if dj.hasTaste || dj.isOn {
+            DJCard(dj: dj, status: status) { showDJ = true }
+                .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 6, trailing: 20))
+                .plainRow()
+        }
         forYouSection
         if !history.searches.isEmpty {
             sectionTitle("Búsquedas recientes")

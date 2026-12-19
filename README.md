@@ -13,6 +13,9 @@ App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 - Ecualizador de 10 bandas con 17 estilos y preamplificador para tu música guardada (botón de ajustes en la pantalla de la canción).
 - Al poner una fuente se pausa la otra. Llamadas, Siri y auriculares desconectados se respetan.
 
+### Novedades 3.9
+- **DJ** en Unlimited (y en CarPlay): una sesión sin fin elegida a partir de lo que escuchaste hace poco (pesa más cuanto más reciente) y de lo que te gusta. Mezcla canciones nuevas con alguna favorita cada pocas, aprende de lo que saltas, dice por qué pone cada canción y tiene tres rumbos: Lo de siempre, Equilibrado y Descubrir. Con la voz del DJ presenta algunas canciones bajando un momento la música.
+
 ### Novedades 3.8
 - Casete en **Negro OLED** (rojo, neón, verde y oro): carcasa y pantalla en negro puro, con el color de contraste en el logotipo, la pantalla y lo que está encendido.
 - Nuevos acabados: Atardecer, Menta y Champán.

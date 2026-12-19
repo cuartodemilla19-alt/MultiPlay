@@ -101,6 +101,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         if YouTubePlayer.shared.current != nil || LocalPlayer.shared.current != nil {
             quick.append(item("Ahora suena", nil, "waveform") { [weak self] in self?.showNowPlaying() })
         }
+        let dj = DJ.shared
+        if dj.hasTaste {
+            let detail = dj.isOn ? "Pinchando: \(dj.mood.title)" : "Según lo que te gusta y escuchas"
+            quick.append(item("DJ", detail, "dot.radiowaves.left.and.right") { [weak self] in
+                if !dj.isOn { Task { await dj.start() } }
+                self?.showNowPlaying()
+            })
+        }
         if !forYou.mix.isEmpty {
             quick.append(item("Tu mezcla", "\(forYou.mix.count) canciones nuevas para ti", "sparkles") { [weak self] in
                 YouTubePlayer.shared.play(forYou.mix, startAt: 0)
