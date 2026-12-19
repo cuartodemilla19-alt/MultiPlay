@@ -52,10 +52,15 @@ final class PlayerStyleTests: XCTestCase {
         for size in [CGSize(width: 393, height: 852), CGSize(width: 852, height: 393)] {
             for view in [AnyView(CDPlayerView(player: LocalPlayer.shared)), AnyView(MinimalPlayerView(player: LocalPlayer.shared))] {
                 let host = UIHostingController(rootView: view)
-                host.view.frame = CGRect(origin: .zero, size: size)
+                let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+                window.rootViewController = host
+                window.makeKeyAndVisible()
                 host.view.setNeedsLayout()
                 host.view.layoutIfNeeded()
-                XCTAssertGreaterThan(host.view.subviews.count, 0)
+                let fitted = host.sizeThatFits(in: size)
+                XCTAssertGreaterThan(fitted.width, 0)
+                XCTAssertGreaterThan(fitted.height, 0)
+                window.isHidden = true
             }
         }
     }
