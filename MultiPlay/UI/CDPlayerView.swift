@@ -244,7 +244,7 @@ struct CDPlayerView<P: PlayerControls>: View {
                 }
             // Brillos que no giran: el arcoíris de la cara del disco y el reflejo de la tapa
             Circle()
-                .fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red].map { $0.opacity(0.22) },
+                .fill(AngularGradient(colors: [Color.red, .yellow, .green, .cyan, .blue, .purple, .red].map { $0.opacity(0.22) },
                                       center: .center, angle: .degrees(-30)))
                 .blendMode(.screen)
                 .mask(Ring(inner: 0.36).fill(style: FillStyle(eoFill: true)))
