@@ -606,12 +606,18 @@ struct CassettePlayerView<P: PlayerControls>: View {
             if twoRows {
                 VStack(spacing: 8) {
                     HStack { likeKey; Spacer(); shuffleKey; Spacer(); repeatKey }
-                    HStack { soundKey; Spacer(); finishMenu; Spacer(); queueKey }
+                    HStack {
+                        soundKey; Spacer()
+                        if isYouTube { karaokeKey; Spacer() }
+                        finishMenu; Spacer(); queueKey
+                    }
                 }
             } else {
                 HStack {
                     likeKey; Spacer(); shuffleKey; Spacer(); repeatKey; Spacer()
-                    soundKey; Spacer(); finishMenu; Spacer(); queueKey
+                    soundKey; Spacer()
+                    if isYouTube { karaokeKey; Spacer() }
+                    finishMenu; Spacer(); queueKey
                 }
             }
         }
@@ -640,13 +646,14 @@ struct CassettePlayerView<P: PlayerControls>: View {
         RoundKey(symbol: "list.bullet", on: false, skin: skin, label: "A continuación") { showQueue = true }
     }
 
+    private var karaokeKey: some View {
+        RoundKey(symbol: "music.mic", on: false, skin: skin, label: "Karaoke") { showKaraoke = true }
+    }
+
     private var finishMenu: some View {
             Menu {
                 Picker("Acabado", selection: $settings.cassetteFinish) {
                     ForEach(AppSettings.CassetteFinish.allCases) { Text($0.title).tag($0) }
-                }
-                if isYouTube {
-                    Button { showKaraoke = true } label: { Label("Karaoke", systemImage: "music.mic") }
                 }
                 ForEach(AppSettings.PlayerStyle.allCases.filter { $0 != .cassette }) { style in
                     Button { switchStyle(style) } label: { Label(style.title, systemImage: style.icon) }

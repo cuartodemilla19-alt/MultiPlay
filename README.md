@@ -13,6 +13,9 @@ App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 - Ecualizador de 10 bandas con 17 estilos y preamplificador para tu música guardada (botón de ajustes en la pantalla de la canción).
 - Al poner una fuente se pausa la otra. Llamadas, Siri y auriculares desconectados se respetan.
 
+### Novedades 3.12
+- **Karaoke en todas las vistas**: el casete tiene ahora su propia tecla de karaoke (antes estaba dentro del menú del color). Probado que el botón abre el karaoke en Moderno, Casete, CD y Minimalista, de pie y de costado.
+
 ### Novedades 3.11
 - **Velocidad del disco** en el reproductor de CD: de quieto a turbo, desde el botón del velocímetro o en Ajustes.
 - **Voz del DJ**: elige sola la voz de mujer de Colombia (o la latina más parecida) de mejor calidad que haya en el iPhone, habla frase a frase con pausas y con expresiones colombianas.
