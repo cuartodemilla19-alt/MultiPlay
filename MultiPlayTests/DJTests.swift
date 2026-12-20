@@ -106,7 +106,7 @@ final class DJTests: XCTestCase {
     func testTheDJSaysWhatComesNext() {
         let pick = DJ.Pick(song: song(7, artist: "Rauw Alejandro"), reason: "Porque te gusta «Canción 1»", kind: .discovery)
         XCTAssertEqual(DJ.line(for: pick, first: true, mood: .discover, variant: 1),
-                       "Hola, soy tu DJ. Hoy vamos con música nueva para ti. Empezamos con «Canción 7», de Rauw Alejandro.")
+                       "¡Hola! ¿Qué más? Soy tu DJ. Hoy te tengo música nueva para ti. Arrancamos con «Canción 7», de Rauw Alejandro.")
         XCTAssertTrue(DJ.line(for: pick, first: false, mood: .balanced, variant: 3)
             .hasPrefix("Porque te gusta «Canción 1». "))
     }
@@ -143,5 +143,54 @@ final class DJLiveTests: XCTestCase {
         print("[T] DJ: \(mix.count) canciones, p. ej. \(mix.prefix(3).map { "\($0.song.title) — \($0.song.artist)" })")
         XCTAssertGreaterThanOrEqual(mix.count, 8)
         XCTAssertFalse(mix.contains { $0.song.id == heard.id })
+    }
+}
+
+/// La voz del DJ: mujer colombiana, la más natural que haya en el iPhone.
+final class DJVoiceTests: XCTestCase {
+    private func voice(_ id: String, _ language: String, female: Bool?, quality: Int = 0) -> DJVoice.Candidate {
+        DJVoice.Candidate(identifier: id, name: id, language: language, female: female, quality: quality)
+    }
+
+    func testPrefersAColombianWoman() {
+        let voices = [
+            voice("es-ES-f-premium", "es-ES", female: true, quality: 2),
+            voice("es-MX-f-premium", "es-MX", female: true, quality: 2),
+            voice("es-CO-m", "es-CO", female: false, quality: 1),
+            voice("es-CO-f", "es-CO", female: true),
+            voice("en-US-f", "en-US", female: true, quality: 2)
+        ]
+        XCTAssertEqual(DJVoice.best(voices)?.identifier, "es-CO-f", "Colombia y mujer, aunque haya otras de más calidad")
+        let better = voices + [voice("es-CO-f-mejorada", "es-CO", female: true, quality: 1)]
+        XCTAssertEqual(DJVoice.best(better)?.identifier, "es-CO-f-mejorada", "Entre las colombianas, la mejor")
+    }
+
+    func testWithoutColombiaUsesTheClosestLatinWoman() {
+        let voices = [
+            voice("es-ES-f", "es-ES", female: true, quality: 1),
+            voice("es-MX-m", "es-MX", female: false, quality: 2),
+            voice("es-MX-f", "es-MX", female: true),
+            voice("com.apple.eloquence.es-MX.Flo", "es-MX", female: true, quality: 1)
+        ]
+        XCTAssertEqual(DJVoice.best(voices)?.identifier, "es-MX-f", "Latina y de mujer; nada de voces de efectos")
+        XCTAssertNil(DJVoice.best([voice("en", "en-US", female: true)]), "Sin español no hay voz")
+        XCTAssertTrue(DJVoice.canImprove(voices[2]))
+        XCTAssertFalse(DJVoice.canImprove(voice("co", "es-CO", female: true, quality: 1)))
+    }
+
+    func testSpeaksPhraseByPhrase() {
+        XCTAssertEqual(DJVoice.phrases("¡Hola! ¿Qué más? Soy tu DJ. Arrancamos con «Bailando», de Enrique Iglesias."),
+                       ["¡Hola!", "¿Qué más?", "Soy tu DJ.", "Arrancamos con «Bailando», de Enrique Iglesias."])
+        XCTAssertEqual(DJVoice.phrases("Pilas con esta: «Tusa»"), ["Pilas con esta:", "«Tusa»"])
+        XCTAssertEqual(DJVoice.phrases(""), [])
+    }
+
+    /// Qué voces en español hay en este iPhone de pruebas y cuál elegiría el DJ.
+    func testPicksARealSpanishVoiceHere() {
+        let spanish = DJVoice.candidates().filter { $0.language.hasPrefix("es") }
+        print("[T] voces en español: \(spanish.map { "\($0.name) \($0.language) \($0.female == true ? "mujer" : $0.female == false ? "hombre" : "?") q\($0.quality)" })")
+        let chosen = DJVoice.chosen
+        print("[T] voz del DJ: \(DJVoice.describe(chosen))")
+        if !spanish.isEmpty { XCTAssertNotNil(chosen) }
     }
 }

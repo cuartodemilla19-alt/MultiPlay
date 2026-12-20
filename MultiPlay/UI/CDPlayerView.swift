@@ -8,11 +8,13 @@ import UIKit
 final class DiscMotor: ObservableObject {
     @Published private(set) var angle = 0.0
     var playing = false { didSet { wake() } }
+    /// Vueltas por segundo al reproducir (se ajusta en el propio reproductor o en Ajustes).
+    var revsPerSecond = AppSettings.defaultDiscSpeed { didSet { wake() } }
     /// Girándolo con el dedo: el motor suelta el disco.
     var holding = false { didSet { wake() } }
 
-    /// Grados por segundo al reproducir (vueltas visibles, no las reales de un CD).
-    static let playSpeed = 360.0 * 1.4
+    /// Grados por segundo al reproducir con la velocidad de fábrica.
+    static let playSpeed = 360.0 * AppSettings.defaultDiscSpeed
 
     private(set) var speed = 0.0
     private var last: CFTimeInterval = 0
@@ -46,9 +48,9 @@ final class DiscMotor: ObservableObject {
     }
 
     /// Velocidad siguiente: se acerca a la de destino (arranca en ~0,6 s y se para en ~1,2 s).
-    static func approach(_ speed: Double, playing: Bool, dt: Double) -> Double {
-        let target = playing ? playSpeed : 0
-        let lag = playing ? 0.6 : 1.2
+    static func approach(_ speed: Double, playing: Bool, dt: Double, top: Double = playSpeed) -> Double {
+        let target = playing ? top : 0
+        let lag = target > speed ? 0.6 : 1.2
         return speed + (target - speed) * min(1, dt / lag * 3)
     }
 
@@ -60,8 +62,8 @@ final class DiscMotor: ObservableObject {
     fileprivate func step(_ link: CADisplayLink) {
         let dt = last == 0 ? 1.0 / 60 : min(link.timestamp - last, 0.1)
         last = link.timestamp
-        let spinning = playing && !holding
-        speed = holding ? 0 : Self.approach(speed, playing: spinning, dt: dt)
+        let spinning = playing && !holding && revsPerSecond > 0
+        speed = holding ? 0 : Self.approach(speed, playing: spinning, dt: dt, top: revsPerSecond * 360)
         if !spinning && abs(speed) < 1 {
             speed = 0
             link.isPaused = true                       // parado: no gasta batería
@@ -102,6 +104,8 @@ struct Ring: Shape {
 struct CDPlayerView<P: PlayerControls>: View {
     @ObservedObject var player: P
     @StateObject private var motor = DiscMotor()
+    @ObservedObject private var settings = AppSettings.shared
+    @State private var showSpeed = false
     @Environment(\.dismiss) private var dismiss
     @State private var scrub: Double?
     @State private var dragAngle: Double?
@@ -139,14 +143,21 @@ struct CDPlayerView<P: PlayerControls>: View {
         }
         .sheet(isPresented: $showSound) { EqualizerView(forYouTube: isYouTube) }
         .fullScreenCover(isPresented: $showKaraoke) { KaraokeView() }
+        .sheet(isPresented: $showSpeed) {
+            DiscSpeedPanel(speed: $settings.discSpeed)
+                .presentationDetents([.height(250)])
+                .preferredColorScheme(.dark)
+        }
         .preferredColorScheme(.dark)
         .onAppear {
             Haptics.prepare()
+            motor.revsPerSecond = settings.discSpeed
             motor.playing = player.isPlaying
             motor.start()
         }
         .onDisappear { motor.stop() }
         .onChange(of: player.isPlaying) { playing in motor.playing = playing }
+        .onChange(of: settings.discSpeed) { speed in motor.revsPerSecond = speed }
         .onChange(of: player.nowTitle) { _ in Haptics.latch() }
     }
 
@@ -441,6 +452,8 @@ struct CDPlayerView<P: PlayerControls>: View {
                 player.cycleRepeat()
             }
             Spacer()
+            small("speedometer", on: settings.discSpeed != AppSettings.defaultDiscSpeed, label: "Velocidad del disco") { showSpeed = true }
+            Spacer()
             small("slider.vertical.3", on: false, label: "Ecualizador") { showSound = true }
             if isYouTube {
                 Spacer()
@@ -465,6 +478,58 @@ struct CDPlayerView<P: PlayerControls>: View {
         }
         .buttonStyle(Pressable())
         .accessibilityLabel(label)
+    }
+}
+
+/// Para elegir lo rápido que gira el disco: deslizador y unas cuantas velocidades rápidas.
+struct DiscSpeedPanel: View {
+    @Binding var speed: Double
+
+    static let presets: [(String, Double)] = [("Quieto", 0), ("Lenta", 0.5), ("Normal", AppSettings.defaultDiscSpeed),
+                                               ("Rápida", 2.5), ("Turbo", 4)]
+
+    static func describe(_ speed: Double) -> String {
+        speed <= 0 ? "Quieto" : String(format: "%.1f vueltas por segundo", speed).replacingOccurrences(of: ".", with: ",")
+    }
+
+    var body: some View {
+        VStack(spacing: 18) {
+            HStack {
+                Image(systemName: "opticaldisc").foregroundStyle(Theme.secondary)
+                Text("Velocidad del disco").font(.headline)
+                Spacer()
+                Text(Self.describe(speed)).font(.subheadline.monospacedDigit()).foregroundStyle(Theme.secondary)
+            }
+            HStack(spacing: 10) {
+                Image(systemName: "tortoise.fill").foregroundStyle(Theme.tertiary)
+                Slider(value: $speed, in: AppSettings.discSpeedRange, step: 0.1,
+                       onEditingChanged: { editing in if !editing { Haptics.tick() } })
+                .tint(Color(red: 0.45, green: 0.80, blue: 1.0))
+                .accessibilityLabel("Velocidad del disco")
+                .accessibilityValue(Self.describe(speed))
+                Image(systemName: "hare.fill").foregroundStyle(Theme.tertiary)
+            }
+            HStack(spacing: 8) {
+                ForEach(Self.presets.indices, id: \.self) { i in
+                    let preset = Self.presets[i]
+                    let chosen = abs(speed - preset.1) < 0.05
+                    Button {
+                        Haptics.button()
+                        withAnimation(.easeOut(duration: 0.2)) { speed = preset.1 }
+                    } label: {
+                        Text(preset.0)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .foregroundStyle(chosen ? .black : .white)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .background(Capsule().fill(chosen ? Color(red: 0.45, green: 0.80, blue: 1.0) : Color.white.opacity(0.1)))
+                    }
+                    .buttonStyle(Pressable())
+                }
+            }
+        }
+        .padding(20)
     }
 }
 

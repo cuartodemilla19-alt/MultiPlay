@@ -37,6 +37,27 @@ final class PlayerStyleTests: XCTestCase {
         XCTAssertLessThan(speed, 1)
     }
 
+    func testDiscSpeedCanBeChangedAndIsRemembered() throws {
+        // Más rápido: llega a su velocidad; quieto: se para.
+        var speed = 0.0
+        for _ in 0..<240 { speed = DiscMotor.approach(speed, playing: true, dt: 1.0 / 60, top: 360 * 3) }
+        XCTAssertEqual(speed, 360 * 3, accuracy: 1)
+        for _ in 0..<300 { speed = DiscMotor.approach(speed, playing: true, dt: 1.0 / 60, top: 0) }
+        XCTAssertLessThan(speed, 1, "A velocidad 0 el disco se queda quieto aunque suene")
+        XCTAssertEqual(DiscSpeedPanel.describe(0), "Quieto")
+        XCTAssertEqual(DiscSpeedPanel.describe(2.5), "2,5 vueltas por segundo")
+
+        let suite = "disc-speed-tests"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(AppSettings(defaults: defaults).discSpeed, AppSettings.defaultDiscSpeed)
+        AppSettings(defaults: defaults).discSpeed = 3.2
+        XCTAssertEqual(AppSettings(defaults: defaults).discSpeed, 3.2)
+        defaults.set(99.0, forKey: "set.discSpeed")
+        XCTAssertEqual(AppSettings(defaults: defaults).discSpeed, AppSettings.discSpeedRange.upperBound, "Fuera de rango se limita")
+    }
+
     func testTurningTheDiscByHandTakesTheShortWay() {
         XCTAssertEqual(DiscMotor.shortestTurn(from: 170, to: -170), 20, accuracy: 0.001)
         XCTAssertEqual(DiscMotor.shortestTurn(from: -170, to: 170), -20, accuracy: 0.001)

@@ -13,6 +13,12 @@ App de iPhone y iPad (SwiftUI, iOS 16+) con dos cosas bien hechas:
 - Ecualizador de 10 bandas con 17 estilos y preamplificador para tu música guardada (botón de ajustes en la pantalla de la canción).
 - Al poner una fuente se pausa la otra. Llamadas, Siri y auriculares desconectados se respetan.
 
+### Novedades 3.11
+- **Velocidad del disco** en el reproductor de CD: de quieto a turbo, desde el botón del velocímetro o en Ajustes.
+- **Voz del DJ**: elige sola la voz de mujer de Colombia (o la latina más parecida) de mejor calidad que haya en el iPhone, habla frase a frase con pausas y con expresiones colombianas.
+- **CarPlay**: si la app arranca desde el coche con el iPhone bloqueado, el reproductor de YouTube se coloca en una ventana propia para poder cargar y sonar; activa el audio antes de pedir que suene e insiste más antes de saltar una canción.
+- El **registro** se guarda en el iPhone (sobrevive a que iOS cierre la app) para poder enviarlo tras un viaje.
+
 ### Novedades 3.10
 - **Reproductor de CD**: el disco, con la carátula impresa, gira bajo la tapa transparente (arranca y frena poco a poco); se gira con el dedo para moverse por la canción, se toca para pausar y OPEN levanta la tapa y muestra la cola. Pantalla LCD azul y teclas plateadas en el canto. De pie y de costado.
 - **Minimalista**: negro puro, carátula, título, una línea de progreso y tres controles; deslizar a los lados cambia de canción.

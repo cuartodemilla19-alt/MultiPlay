@@ -46,7 +46,10 @@ final class YouTubePlayer: NSObject, ObservableObject {
     private var pageLoaded = false
     private var started = false
     private var pending: [String] = []
-    private var retried: Set<String> = []
+    /// Reinicios del reproductor ya intentados por canción.
+    private var retries: [String: Int] = [:]
+    /// Ventana propia para el reproductor cuando la app corre solo en CarPlay (sin la del iPhone).
+    private var fallbackWindow: UIWindow?
     private var failures = 0
     private var radioSeed: String?
     private var loadingRadio = false
@@ -148,6 +151,8 @@ final class YouTubePlayer: NSObject, ObservableObject {
         shuffle = false
         radioSeed = radio ? nil : "-"
         failures = 0
+        retries = [:]
+        if UIApplication.shared.applicationState != .active { Log.add("Poner «\(songs[start].title)»\(Self.context)") }
         wantsPlay = true
         markCommand()
         // Primero la orden al reproductor (trabaja en otro proceso mientras la app se actualiza).
@@ -362,6 +367,10 @@ final class YouTubePlayer: NSObject, ObservableObject {
 
     private func takeOver() {
         Activity.shared.source = .youtube
+        ensureHosted()
+        // En segundo plano (CarPlay con el iPhone bloqueado) el audio tiene que estar activo antes de
+        // pedir que suene, o iOS no deja empezar.
+        if UIApplication.shared.applicationState != .active { AudioSessionSetup.activate() }
         if LocalPlayer.shared.isPlaying { LocalPlayer.shared.pause() }
         LocalPlayer.shared.releaseNowPlaying()
     }
@@ -558,8 +567,8 @@ final class YouTubePlayer: NSObject, ObservableObject {
         case "stall":
             guard let id, id == current?.id else { return }
             if let diag = message["diag"] as? String { Log.add("Diagnóstico: \(diag)") }
-            if retried.insert(id).inserted {
-                Log.add("«\(current?.title ?? id)» no empieza: reiniciando el reproductor")
+            if shouldRetry(id) {
+                Log.add("«\(current?.title ?? id)» no empieza: reiniciando el reproductor\(Self.context)")
                 bootPlayer()
                 armWatchdog()
             } else {
@@ -618,8 +627,8 @@ final class YouTubePlayer: NSObject, ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.wantsPlay, !self.isPlaying, self.current?.id == id else { return }
             self.send("report")   // si el reproductor contesta, el registro dirá por qué no suena
-            if self.retried.insert(id).inserted {
-                Log.add("Sin respuesta del reproductor: reiniciando")
+            if self.shouldRetry(id) {
+                Log.add("Sin respuesta del reproductor: reiniciando\(Self.context)")
                 self.bootPlayer()
                 self.armWatchdog()
             } else {
@@ -633,6 +642,52 @@ final class YouTubePlayer: NSObject, ObservableObject {
     private func cancelWatchdog() {
         watchdog?.cancel()
         watchdog = nil
+    }
+
+    /// ¿Se vuelve a intentar? Con la app a la vista basta un reinicio; en segundo plano o en CarPlay
+    /// (iPhone bloqueado) arrancar cuesta más y se insiste antes de saltar la canción.
+    private func shouldRetry(_ id: String) -> Bool {
+        let tries = retries[id, default: 0]
+        guard tries < Self.retryLimit(foreground: UIApplication.shared.applicationState == .active) else { return false }
+        retries[id] = tries + 1
+        ensureHosted()
+        AudioSessionSetup.activate()
+        return true
+    }
+
+    static func retryLimit(foreground: Bool) -> Int { foreground ? 1 : 3 }
+
+    /// Para el registro: dónde está la app cuando algo falla.
+    static var context: String {
+        let state: String
+        switch UIApplication.shared.applicationState {
+        case .active: state = "app a la vista"
+        case .inactive: state = "app inactiva"
+        default: state = "segundo plano"
+        }
+        let car = CarPlayStatus.connected ? ", CarPlay" : ""
+        let window = shared.webView.window == nil ? ", sin ventana" : ""
+        return " (\(state)\(car)\(window))"
+    }
+
+    /// El reproductor tiene que estar dentro de una ventana para que iOS lo deje cargar y sonar.
+    /// Normalmente está en la de la app; si la app arrancó desde CarPlay con el iPhone bloqueado
+    /// (o se cerró su ventana), se le pone una propia, invisible.
+    func ensureHosted() {
+        guard webView.window == nil else { return }
+        let window = fallbackWindow ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 113))
+        if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window.windowScene = scene
+        }
+        window.isUserInteractionEnabled = false
+        window.alpha = 0.01
+        window.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
+        if window.rootViewController == nil { window.rootViewController = UIViewController() }
+        webView.frame = CGRect(x: 0, y: 0, width: 200, height: 113)
+        window.rootViewController?.view.addSubview(webView)
+        window.isHidden = false
+        fallbackWindow = window
+        Log.add("Reproductor en ventana propia\(window.windowScene == nil ? " (solo CarPlay)" : "")")
     }
 
     /// Aviso breve en la parte de arriba de la app.
@@ -703,6 +758,7 @@ final class YouTubePlayer: NSObject, ObservableObject {
 
     @objc private func didBecomeActive() {
         playingWhenLeft = false
+        ensureHosted()
         send("background", false)
         if wantsPlay, !isPlaying { send("resume") }
     }
@@ -753,9 +809,11 @@ final class YouTubePlayer: NSObject, ObservableObject {
 
 extension YouTubePlayer: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        Log.add("El reproductor de YouTube se cerró; recargando")
+        Log.add("El reproductor de YouTube se cerró; recargando\(Self.context)")
         isPlaying = false
         isReady = false
+        ensureHosted()
+        if UIApplication.shared.applicationState != .active { AudioSessionSetup.activate() }
         loadPage()   // al cargar, bootPlayer sigue con la canción si estaba sonando
     }
 

@@ -576,6 +576,10 @@ struct YouTubeRow: View {
 struct YouTubePlayerHost: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView { YouTubePlayer.shared.webView }
     func updateUIView(_ view: WKWebView, context: Context) {}
+    /// Si iOS cierra la ventana de la app (sigue en CarPlay), el reproductor pasa a una propia.
+    static func dismantleUIView(_ view: WKWebView, coordinator: ()) {
+        DispatchQueue.main.async { YouTubePlayer.shared.ensureHosted() }
+    }
 }
 
 /// Registro para entender un fallo (se puede copiar y enviar).

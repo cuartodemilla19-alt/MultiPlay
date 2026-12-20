@@ -153,7 +153,7 @@ final class DJ: ObservableObject {
         serve(batch)
         player.replaceUpcoming(batch.map(\.song))
         player.announce("DJ: \(newMood.title)")
-        if voice { speak("Cambio de rumbo: vamos con \(newMood.spoken).") }
+        if voice { speak("Listo, cambiamos el plan: ahora vamos con \(newMood.spoken).") }
     }
 
     func stop() {
@@ -247,8 +247,9 @@ final class DJ: ObservableObject {
 
     static func line(for pick: Pick, first: Bool, mood: Mood, variant: Int) -> String {
         let song = pick.song.artist.isEmpty ? "«\(pick.song.title)»" : "«\(pick.song.title)», de \(pick.song.artist)"
-        if first { return "Hola, soy tu DJ. Hoy vamos con \(mood.spoken). Empezamos con \(song)." }
-        let openers = ["Seguimos con", "Ahora suena", "Atento a esta:", "Te va a gustar:"]
+        if first { return "¡Hola! ¿Qué más? Soy tu DJ. Hoy te tengo \(mood.spoken). Arrancamos con \(song)." }
+        let openers = ["Bueno, seguimos con", "Uy, esta te va a encantar:", "Ahora sí, suena", "Pilas con esta:",
+                       "Qué belleza, viene"]
         let opener = openers[abs(variant) % openers.count]
         return "\(pick.reason). \(opener) \(song)."
     }
@@ -395,24 +396,137 @@ final class DJ: ObservableObject {
 }
 
 /// La voz del DJ (la del sistema, en español). Avisa al acabar para volver a subir la música.
+/// La voz del DJ: una mujer colombiana. Elige, entre las voces instaladas en el iPhone, la de español
+/// de Colombia (si no hay, la latina más parecida), femenina y de la mejor calidad, y habla frase a
+/// frase con pausas cortas, como alguien que presenta en la radio.
 final class DJVoice: NSObject, AVSpeechSynthesizerDelegate {
     private let synth = AVSpeechSynthesizer()
     private var done: (() -> Void)?
+    private var pending = 0
+
+    /// Lo que importa de una voz para elegirla (sin AVFoundation, para las pruebas).
+    struct Candidate: Equatable {
+        let identifier: String
+        let name: String
+        let language: String
+        /// nil = no se sabe.
+        let female: Bool?
+        /// 0 normal, 1 mejorada, 2 premium.
+        let quality: Int
+    }
 
     override init() {
         super.init()
         synth.delegate = self
     }
 
+    // MARK: Elegir la voz
+
+    /// Puntos de una voz: manda el acento (Colombia, luego Latinoamérica, luego España), después que
+    /// sea de mujer y luego la calidad. Las voces "de efectos" (Eddy, Flo, Grandma…) quedan al final.
+    static func rank(_ voice: Candidate) -> Int? {
+        let language = voice.language.replacingOccurrences(of: "_", with: "-").lowercased()
+        guard language.hasPrefix("es") else { return nil }
+        let region = language.split(separator: "-").dropFirst().first.map(String.init) ?? ""
+        var score: Int
+        switch region {
+        case "co": score = 1000
+        case "us": score = 520
+        case "mx": score = 510
+        case "419", "ve", "ec", "pe", "pa", "cr", "ar", "cl", "uy", "bo", "py", "gt", "hn", "sv", "ni", "do", "pr", "cu":
+            score = 500
+        case "es": score = 200
+        default: score = 100
+        }
+        switch voice.female {
+        case true?: score += 300
+        case false?: score -= 300
+        case nil: break
+        }
+        score += min(max(voice.quality, 0), 2) * 150
+        let id = voice.identifier.lowercased()
+        if id.contains("eloquence") || id.contains("speech.synthesis.voice") { score -= 400 }
+        return score
+    }
+
+    static func best(_ voices: [Candidate]) -> Candidate? {
+        voices.compactMap { voice in rank(voice).map { (voice, $0) } }
+            .max { a, b in a.1 != b.1 ? a.1 < b.1 : a.0.identifier > b.0.identifier }?.0
+    }
+
+    static func candidates() -> [Candidate] {
+        AVSpeechSynthesisVoice.speechVoices().map { voice in
+            let quality: Int
+            if #available(iOS 16.0, *), voice.quality == .premium {
+                quality = 2
+            } else {
+                quality = voice.quality == .enhanced ? 1 : 0
+            }
+            let female: Bool? = voice.gender == .female ? true : voice.gender == .male ? false : nil
+            return Candidate(identifier: voice.identifier, name: voice.name, language: voice.language,
+                             female: female, quality: quality)
+        }
+    }
+
+    /// La voz que usará el DJ en este iPhone.
+    static var chosen: Candidate? { best(candidates()) }
+
+    /// "Soledad · Colombia · mejorada", para mostrarlo en la pantalla del DJ.
+    static func describe(_ voice: Candidate?) -> String {
+        guard let voice else { return "Sin voz en español instalada" }
+        let region = voice.language.replacingOccurrences(of: "_", with: "-").split(separator: "-").dropFirst().first.map(String.init) ?? ""
+        let country = Locale(identifier: "es").localizedString(forRegionCode: region.uppercased()) ?? region
+        let quality = ["", " · mejorada", " · premium"][min(max(voice.quality, 0), 2)]
+        return "\(voice.name) · \(country)\(quality)"
+    }
+
+    /// Si conviene sugerir descargar una voz mejor (no es de Colombia o es la básica).
+    static func canImprove(_ voice: Candidate?) -> Bool {
+        guard let voice else { return true }
+        return !voice.language.lowercased().hasSuffix("co") || voice.quality == 0 || voice.female == false
+    }
+
+    // MARK: Hablar
+
+    /// Parte el texto en frases para decirlas con una pausa corta entre ellas.
+    static func phrases(_ text: String) -> [String] {
+        var parts: [String] = []
+        var current = ""
+        for character in text {
+            current.append(character)
+            if ".:!?".contains(character) {
+                let phrase = current.trimmingCharacters(in: .whitespaces)
+                if !phrase.isEmpty { parts.append(phrase) }
+                current = ""
+            }
+        }
+        let rest = current.trimmingCharacters(in: .whitespaces)
+        if !rest.isEmpty { parts.append(rest) }
+        return parts
+    }
+
     func say(_ text: String, then: @escaping () -> Void) {
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
         done = then
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "es-MX") ?? AVSpeechSynthesisVoice(language: "es-ES")
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 1.02
-        utterance.preUtteranceDelay = 0.35
-        utterance.postUtteranceDelay = 0.1
-        synth.speak(utterance)
+        let chosen = Self.chosen
+        let voice = chosen.flatMap { AVSpeechSynthesisVoice(identifier: $0.identifier) }
+            ?? AVSpeechSynthesisVoice(language: "es-CO") ?? AVSpeechSynthesisVoice(language: "es-MX")
+        let natural = (chosen?.quality ?? 0) > 0
+        let phrases = Self.phrases(text)
+        pending = phrases.count
+        for (i, phrase) in phrases.enumerated() {
+            let utterance = AVSpeechUtterance(string: phrase)
+            utterance.voice = voice
+            // Un pelín más pausada que la de serie y con un tono algo más alegre en la voz básica;
+            // las mejoradas ya suenan naturales tal cual.
+            utterance.rate = AVSpeechUtteranceDefaultSpeechRate * (natural ? 0.98 : 0.95)
+            utterance.pitchMultiplier = natural ? 1.0 : 1.06
+            utterance.volume = 0.95
+            utterance.preUtteranceDelay = i == 0 ? 0.35 : 0
+            utterance.postUtteranceDelay = i == phrases.count - 1 ? 0.15 : 0.22
+            synth.speak(utterance)
+        }
+        if phrases.isEmpty { finish() }
     }
 
     func stop() {
@@ -421,11 +535,15 @@ final class DJVoice: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func finish() {
+        pending = 0
         let action = done
         done = nil
         DispatchQueue.main.async { action?() }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finish() }
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        pending -= 1
+        if pending <= 0 { finish() }
+    }
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finish() }
 }

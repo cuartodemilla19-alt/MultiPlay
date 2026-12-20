@@ -69,9 +69,21 @@ final class Log: ObservableObject {
     @Published private(set) var lines: [String] = []
     private let formatter: DateFormatter = {
         let f = DateFormatter()
-        f.dateFormat = "HH:mm:ss"
+        f.dateFormat = "dd/MM HH:mm:ss"
         return f
     }()
+    /// Se guarda en el iPhone para poder enviarlo después (p. ej. tras un viaje con CarPlay),
+    /// aunque iOS haya cerrado la app entre medias.
+    private let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("registro.txt")
+    private let disk = DispatchQueue(label: "prisma.log", qos: .utility)
+    private var saveScheduled = false
+
+    init() {
+        if let saved = try? String(contentsOf: file, encoding: .utf8), !saved.isEmpty {
+            lines = Array(saved.components(separatedBy: "\n").suffix(250)) + ["—— la app se abrió de nuevo ——"]
+        }
+    }
 
     static func add(_ text: String) { shared.write(text) }
 
@@ -97,6 +109,15 @@ final class Log: ObservableObject {
     private func append(_ line: String) {
         lines.append(line)
         if lines.count > 300 { lines.removeFirst(lines.count - 300) }
+        guard !saveScheduled else { return }
+        saveScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            self.saveScheduled = false
+            let text = self.text
+            let file = self.file
+            self.disk.async { try? text.write(to: file, atomically: true, encoding: .utf8) }
+        }
     }
 
     var text: String { lines.joined(separator: "\n") }

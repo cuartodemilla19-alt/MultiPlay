@@ -135,7 +135,16 @@ struct DJView: View {
                     }
                     .tint(Theme.violet)
                 } footer: {
-                    Text("Con la voz, el DJ presenta algunas canciones y baja la música un momento mientras habla.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Con la voz, el DJ presenta algunas canciones y baja la música un momento mientras habla.")
+                        if dj.voice {
+                            let chosen = DJVoice.chosen
+                            Text("Voz: \(DJVoice.describe(chosen))")
+                            if DJVoice.canImprove(chosen) {
+                                Text("Para que suene más natural, descarga una voz de mujer «Mejorada» o «Premium» de Español (Colombia) en Ajustes › Accesibilidad › Contenido leído › Voces › Español. El DJ la usará sola.")
+                            }
+                        }
+                    }
                 }
 
                 if dj.isOn {

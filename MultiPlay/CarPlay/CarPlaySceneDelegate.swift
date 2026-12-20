@@ -11,6 +11,11 @@ import UIKit
 /// (Apple no permite teclado en CarPlay para apps de música: se busca hablando o con un toque.)
 /// Necesita el permiso de CarPlay de Apple en la firma; sin él, Prisma suena igual en el coche y
 /// se controla desde «Ahora suena» y el volante.
+/// ¿Está la app en la pantalla del coche? (Para el registro y para ser más insistente al arrancar.)
+enum CarPlayStatus {
+    static var connected = false
+}
+
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private var interfaceController: CPInterfaceController?
     private var cancellables = Set<AnyCancellable>()
@@ -32,7 +37,11 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
                                   didConnect interfaceController: CPInterfaceController) {
         self.interfaceController = interfaceController
-        Log.add("CarPlay conectado")
+        CarPlayStatus.connected = true
+        Log.add("CarPlay conectado\(YouTubePlayer.context)")
+        // Si la app arrancó desde el coche con el iPhone bloqueado no hay ventana de la app:
+        // el reproductor de YouTube necesita una para cargar y sonar.
+        YouTubePlayer.shared.ensureHosted()
         forYouTemplate.tabImage = UIImage(systemName: "sparkles")
         searchTemplate.tabImage = UIImage(systemName: "magnifyingglass")
         libraryTemplate.tabImage = UIImage(systemName: "heart.fill")
@@ -53,6 +62,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
                                   didDisconnectInterfaceController interfaceController: CPInterfaceController) {
+        CarPlayStatus.connected = false
         Log.add("CarPlay desconectado")
         if VoiceSearch.shared.isListening { VoiceSearch.shared.cancel() }
         cancellables.removeAll()

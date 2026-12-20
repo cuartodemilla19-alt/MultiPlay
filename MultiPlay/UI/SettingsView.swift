@@ -46,6 +46,18 @@ struct SettingsView: View {
                     label("paintpalette", "Color del casete")
                 }
             }
+            if settings.playerStyle == .cd {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        label("opticaldisc", "Velocidad del disco")
+                        Spacer()
+                        Text(DiscSpeedPanel.describe(settings.discSpeed)).font(.footnote.monospacedDigit()).foregroundStyle(Theme.secondary)
+                    }
+                    Slider(value: $settings.discSpeed, in: AppSettings.discSpeedRange, step: 0.1)
+                        .tint(Theme.violet)
+                        .accessibilityLabel("Velocidad del disco")
+                }
+            }
             Button { coverFlow = .local } label: { label("square.stack.fill", "Álbumes de tu música").foregroundStyle(.white) }
             Button { coverFlow = .youtube } label: { label("square.stack", "Álbumes de Unlimited").foregroundStyle(.white) }
         } header: {

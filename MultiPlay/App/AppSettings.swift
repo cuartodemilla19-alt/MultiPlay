@@ -76,6 +76,10 @@ final class AppSettings: ObservableObject {
     // Apariencia
     @Published var playerStyle: PlayerStyle { didSet { save(playerStyle.rawValue, "playerStyle") } }
     @Published var cassetteFinish: CassetteFinish { didSet { save(cassetteFinish.rawValue, "cassetteFinish") } }
+    /// Vueltas por segundo del disco en el reproductor de CD (0 = quieto).
+    @Published var discSpeed: Double { didSet { save(discSpeed, "discSpeed") } }
+    static let discSpeedRange = 0.0...4.0
+    static let defaultDiscSpeed = 1.4
 
     // Sonido
     /// Fundido entre canciones de tu música (0 = sin fundido).
@@ -122,6 +126,8 @@ final class AppSettings: ObservableObject {
         drivingKeepAwake = bool("drivingKeepAwake", true)
         playerStyle = PlayerStyle(rawValue: defaults.string(forKey: "set.playerStyle") ?? "") ?? .modern
         cassetteFinish = CassetteFinish(rawValue: defaults.string(forKey: "set.cassetteFinish") ?? "") ?? .silver
+        discSpeed = min(max(defaults.object(forKey: "set.discSpeed") as? Double ?? Self.defaultDiscSpeed,
+                            Self.discSpeedRange.lowerBound), Self.discSpeedRange.upperBound)
     }
 
     private func save(_ value: Any, _ key: String) { defaults.set(value, forKey: "set." + key) }
