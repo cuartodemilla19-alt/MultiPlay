@@ -178,7 +178,9 @@ final class RemoteImages {
 
     func image(for url: URL) async -> UIImage? {
         if let hit = cached(url) { return hit }
-        guard let result = try? await URLSession.shared.data(from: url) else { return nil }
+        guard WebGuard.allowsImage(url),
+              let result = try? await URLSession.shared.data(from: url),
+              result.0.count <= WebGuard.maxImageBytes else { return nil }
         // Se descomprime fuera del hilo principal: así no da tirones al aparecer al deslizar.
         guard let image = await Task.detached(priority: .userInitiated, operation: {
             ImageDecoding.decode(result.0, maxPixels: 700)

@@ -231,7 +231,8 @@ enum YouTubeSearch {
                              origin: String,
                              client: [String: String],
                              body: [String: Any]) async throws -> Any {
-        guard let u = URL(string: url) else { throw SearchError.badResponse(0) }
+        guard let u = URL(string: url), u.scheme == "https" else { throw SearchError.badResponse(0) }
+        await RequestLimiter.youtube.acquire()
         var request = URLRequest(url: u)
         request.httpMethod = "POST"
         request.timeoutInterval = 15

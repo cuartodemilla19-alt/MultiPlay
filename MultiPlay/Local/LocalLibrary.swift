@@ -186,7 +186,7 @@ final class LocalLibrary: ObservableObject {
             for url in urls {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let destination = Self.uniqueDestination(for: url.lastPathComponent)
+                let destination = Self.uniqueDestination(for: WebGuard.safeFileName(url.lastPathComponent))
                 do {
                     try FileManager.default.copyItem(at: url, to: destination)
                     copied += 1
@@ -201,6 +201,11 @@ final class LocalLibrary: ObservableObject {
 
     func delete(_ song: Song, completion: (() -> Void)? = nil) {
         guard song.isImported, let url = song.url else { return }
+        // Solo se borra lo que está en la carpeta de música de Prisma.
+        guard WebGuard.isInside(url, folder: Self.musicFolder) else {
+            Log.add("No se borra un archivo fuera de la carpeta de música")
+            return
+        }
         try? FileManager.default.removeItem(at: url)
         reload(completion: completion)
     }

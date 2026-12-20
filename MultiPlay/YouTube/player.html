@@ -25,12 +25,12 @@
 
   function post(m) { try { window.webkit.messageHandlers.prisma.postMessage(m); } catch (e) {} }
   function send(m) {
-    if (ready && frame && frame.contentWindow) frame.contentWindow.postMessage(m, '*');
+    if (ready && frame && frame.contentWindow) frame.contentWindow.postMessage(m, 'https://www.youtube-nocookie.com');
     else pending.push(m);
   }
 
   window.addEventListener('message', function (e) {
-    if (!frame || e.source !== frame.contentWindow) return;
+    if (!frame || e.source !== frame.contentWindow || e.origin !== 'https://www.youtube-nocookie.com') return;
     var d = e.data;
     if (d && typeof d === 'object' && d.prismaReady) {
       ready = true;

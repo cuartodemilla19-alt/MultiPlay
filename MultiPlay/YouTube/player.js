@@ -339,7 +339,7 @@
     readyPosted = true;
     quality();
     post({ ev: 'ready' });
-    try { window.parent.postMessage({ prismaReady: true }, '*'); } catch (e) {}
+    try { window.parent.postMessage({ prismaReady: true }, 'https://localhost'); } catch (e) {}
   }
 
   function errorText() {
@@ -603,7 +603,8 @@
   window.__prisma = api;
 
   window.addEventListener('message', function (e) {
-    if (e.source !== window.parent) return;
+    // Solo órdenes de la página de Prisma (https://localhost), nunca de otra web.
+    if (e.source !== window.parent || e.origin !== 'https://localhost') return;
     var d = e.data;
     if (!d || typeof d !== 'object' || typeof d.prisma !== 'string') return;
     var fn = api[d.prisma];

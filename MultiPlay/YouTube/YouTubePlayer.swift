@@ -817,6 +817,20 @@ extension YouTubePlayer: WKNavigationDelegate {
         loadPage()   // al cargar, bootPlayer sigue con la canción si estaba sonando
     }
 
+    /// El reproductor solo puede ser nuestra página con YouTube dentro: se bloquea cualquier intento
+    /// de llevarlo a otra web, de abrir otra app o una ventana nueva.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        let mainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        let url = navigationAction.request.url
+        if WebGuard.allowsNavigation(to: url, mainFrame: mainFrame) {
+            decisionHandler(.allow)
+        } else {
+            Log.add("Navegación bloqueada en el reproductor: \(url?.scheme ?? "?")://\(url?.host ?? "")")
+            decisionHandler(.cancel)
+        }
+    }
+
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         Log.add("Reproductor de YouTube: \(error.localizedDescription)")
     }
@@ -843,6 +857,12 @@ private final class WeakHandler: NSObject, WKScriptMessageHandler {
     init(_ target: YouTubePlayer) { self.target = target }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        // Solo nuestra página y el reproductor de YouTube pueden hablar con la app.
+        let origin = message.frameInfo.securityOrigin
+        guard WebGuard.trustsMessage(scheme: origin.protocol, host: origin.host) else {
+            Log.add("Mensaje ignorado de \(origin.host)")
+            return
+        }
         target?.received(message.body)
     }
 }
