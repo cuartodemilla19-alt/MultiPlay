@@ -1,7 +1,24 @@
 import XCTest
 import SwiftUI
 import UIKit
+import Darwin
 @testable import MultiPlay
+
+/// SwiftUI solo publica sus botones a accesibilidad cuando hay algo que los lea (VoiceOver, pruebas
+/// de interfaz). En una prueba normal se enciende el modo «automatización» del sistema, como hacen
+/// las librerías de pruebas de accesibilidad. Solo en las pruebas; la app no lo usa.
+enum AccessibilityForTests {
+    static let enabled: Bool = {
+        let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] ?? ""
+        for path in [root + "/usr/lib/libAccessibility.dylib", "/usr/lib/libAccessibility.dylib"] {
+            guard let handle = dlopen(path, RTLD_NOW), let symbol = dlsym(handle, "_AXSSetAutomationEnabled") else { continue }
+            typealias Setter = @convention(c) (Int32) -> Void
+            unsafeBitCast(symbol, to: Setter.self)(1)
+            return true
+        }
+        return false
+    }()
+}
 
 /// El karaoke se abre desde todas las vistas del reproductor (moderna, casete, CD y minimalista),
 /// de pie y de costado, cuando suena algo de Unlimited.
@@ -11,6 +28,7 @@ final class KaraokeEverywhereTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        XCTAssertTrue(AccessibilityForTests.enabled, "No se pudo activar la accesibilidad para la prueba")
         YouTubePlayer.shared.play([song], startAt: 0, radio: false)
         YouTubePlayer.shared.pause()
     }
@@ -61,8 +79,10 @@ final class KaraokeEverywhereTests: XCTestCase {
                 window.windowScene = scene
                 window.rootViewController = host
                 window.makeKeyAndVisible()
-                spin(0.4)
+                spin(0.6)
 
+                XCTAssertNotNil(element(labeled: "A continuación", in: host.view) ?? element(labeled: "Cerrar", in: host.view),
+                                "\(name) \(orientation): no se ven los botones (la prueba no puede leer la pantalla)")
                 let key = element(labeled: "Karaoke", in: host.view)
                 XCTAssertNotNil(key, "\(name) \(orientation): falta el botón de karaoke")
                 if let key {
@@ -89,7 +109,7 @@ final class KaraokeEverywhereTests: XCTestCase {
         window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         window.rootViewController = host
         window.makeKeyAndVisible()
-        spin(0.4)
+        spin(0.6)
         XCTAssertNil(element(labeled: "Karaoke", in: host.view))
         XCTAssertNotNil(element(labeled: "A continuación", in: host.view), "La búsqueda de botones funciona")
         window.isHidden = true
